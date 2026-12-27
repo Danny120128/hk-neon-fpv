@@ -1,16 +1,18 @@
 import * as THREE from 'three';
-import {cameraAt, cityTime} from '../film/path';
+import {STREET_SHIFT, WINDOW_VIEW, cafeCamera} from '../film/cafe';
+import {CameraState, FROZEN_AT, cameraAt, cityTime} from '../film/path';
 import {SignBoard, ambientGain} from '../film/signs';
 import {BPM, FPS, KICK_TIMES, SHUTTER, T, clap, downbeat, kick, samplesForFrame} from '../film/timeline';
 import {BEAMS, SHELLS, buildStars, fireGlow} from '../film/show';
 import {WAVE_ORIGIN, dropletAt, waveUniform} from '../film/wave';
 import {BEAM_FRAG, BEAM_VERT, FIREWORK_FRAG, FIREWORK_VERT} from '../glsl/air';
+import {BOKEH_FRAG, CAFE_FRAG} from '../glsl/cafe';
 import {COMPOSITE_FRAG, FULLSCREEN_VERT, MIRROR_SKY_FRAG} from '../glsl/composite';
 import {ACCUM_FRAG, DOWN_FRAG, FINAL_FRAG, STREAK_FRAG, UP_FRAG} from '../glsl/post';
 import {RAIN_FRAG, RAIN_VERT, SPLASH_FRAG, SPLASH_VERT} from '../glsl/rain';
 import {BOATS, boatAt} from '../world/central';
 import {LightVolume, VOL, volumeUniforms} from '../world/lightVolume';
-import {clamp, keyed, smooth} from '../world/math';
+import {V3, cross, keyed, norm, smooth, sub} from '../world/math';
 import {Rng} from '../world/rng';
 import {CityScene} from './city';
 import {Culler, Pass, Uniforms, dataTex, halton, target, viewProj} from './gl';
@@ -35,6 +37,21 @@ export interface FrameStats {
 
 const DROP_BAND = {rain: 12000, splash: 900};
 
+/** 城市通道用到的一组中间缓冲；主画面与茶餐厅窗外各有一套 */
+interface Rig {
+  w: number;
+  h: number;
+  mir: THREE.WebGLRenderTarget;
+  g: THREE.WebGLRenderTarget;
+  comp: THREE.WebGLRenderTarget;
+}
+const makeRig = (w: number, h: number, mirrorScale: number): Rig => {
+  const mh = h * mirrorScale;
+  const g = target(w, h, {depth: true, count: 2, linear: false});
+  g.textures[1].type = THREE.FloatType;
+  return {w, h, mir: target(mh * (w / h), mh, {depth: true}), g, comp: target(w, h, {count: 2, linear: false})};
+};
+
 export class Film {
   readonly r: THREE.WebGLRenderer;
   private w: number;
@@ -49,9 +66,15 @@ export class Film {
   private signData: Float32Array;
   private culler = new Culler();
   private cam = new THREE.Camera();
-  private rtMir: THREE.WebGLRenderTarget;
-  private rtG: THREE.WebGLRenderTarget;
-  private rtComp: THREE.WebGLRenderTarget;
+  private rig: Rig;
+  /** 茶餐厅一场：窗外街景、明信片画芯、两级散景 */
+  private street: Rig | null = null;
+  private rtCard: THREE.WebGLRenderTarget | null = null;
+  private rtCafe: THREE.WebGLRenderTarget | null = null;
+  private rtBok: THREE.WebGLRenderTarget[] = [];
+  private pCafe: Pass | null = null;
+  private pBokeh: Pass | null = null;
+  private cardKey = '';
   private rtAcc: THREE.WebGLRenderTarget;
   private rtOut: THREE.WebGLRenderTarget;
   private down: THREE.WebGLRenderTarget[] = [];
@@ -142,11 +165,7 @@ export class Film {
     this.u.uSignTex.value = this.signTex;
 
     // 渲染目标
-    const mh = this.h * this.opt.mirrorScale;
-    this.rtMir = target(mh * (this.w / this.h), mh, {depth: true});
-    this.rtG = target(this.w, this.h, {depth: true, count: 2, linear: false});
-    this.rtG.textures[1].type = THREE.FloatType;
-    this.rtComp = target(this.w, this.h, {count: 2, linear: false});
+    this.rig = makeRig(this.w, this.h, this.opt.mirrorScale);
     this.rtAcc = target(this.w, this.h, {count: 2, type: THREE.FloatType});
     this.rtOut = target(this.w, this.h, {type: THREE.UnsignedByteType, linear: false});
     let bw = this.w;
@@ -240,7 +259,7 @@ export class Film {
   }
 
   /** 每帧一次：招牌亮度、光场、曝光等慢变量 */
-  private prepare(t: number, frame: number): void {
+  private prepare(t: number, frame: number, window = false): void {
     const lv = this.board.update(t, frame);
     this.signData.set(lv);
     this.signTex.needsUpdate = true;
@@ -255,12 +274,12 @@ export class Film {
     u.uInk.value = t >= T.subBoom && t < T.drop + 0.3 ? 46 * (1 - Math.exp(-(t - T.subBoom) / 0.42)) : -1;
     u.uShell.value = t < T.drop ? 0 : keyed([[T.drop, 1.7], [T.drop + 0.35, 1.0], [T.clap1 - 0.02, 0.8], [T.clap1, 1.5], [T.clap1 + 0.5, 0.8]], t);
     u.uPaper.value = keyed([[T.drop, 1], [T.drop + 0.35, 0.72], [T.clap1, 0.5], [T.clap1 + 0.4, 0.34]], t);
-    const street = 1 - smooth(T.clap7, T.central + 0.2, t);
-    u.uFogA.value.set(keyed([[T.drop, 0.030], [T.street, 0.021], [T.clap7, 0.017]], t) * (0.0 + street), keyed([[T.clap7, 0.0006], [T.clap9, 0.00115], [T.harbour, 0.0009], [T.finale, 0.00075]], t), 0.0065, 0.26);
+    const street = window ? 1 : 1 - smooth(T.clap7, T.central + 0.2, t);
+    u.uFogA.value.set(keyed([[T.drop, 0.030], [T.street, 0.021], [T.clap7, 0.017]], t) * street * (window ? 0.6 : 1), keyed([[T.clap7, 0.0006], [T.clap9, 0.00115], [T.harbour, 0.0009], [T.finale, 0.00075]], t), 0.0065, window ? 0.10 : 0.26);
     u.uFogCol.value.set(0.050, 0.032, 0.052).multiplyScalar(1 + 0.5 * downbeat(t, 0.4));
     const fire = fireGlow(t);
     const lowFog = 1.0 + 0.45 * downbeat(t, 0.45) + 0.25 * kick(t, 0.2) + 0.25 * fire;
-    u.uFogB.value.set(0.17 * lowFog, 0.082 * lowFog, 0.105 * lowFog, t < T.clap7 ? 0 : 20);
+    u.uFogB.value.set(0.17 * lowFog, 0.082 * lowFog, 0.105 * lowFog, window || t < T.clap7 ? 0 : 20);
     u.uFogK.value = keyed([[T.clap7, 0.0034], [T.kick10, 0.0030], [T.harbour, 0.0018], [T.clap13, 0.0011], [T.finale, 0.0009]], t);
     u.uSky.value.set(1 + 0.25 * fire, 1, 0.7 * downbeat(t, 0.4) + 0.25 * kick(t, 0.2) + 0.55 * fire, t);
     const last = KICK_TIMES.filter((x) => x <= t).pop();
@@ -269,13 +288,16 @@ export class Film {
     u.uBeams.value = smooth(T.kick10, T.kick10 + 0.05, t) * keyed([[T.kick10, 0.55], [T.clap13, 0.75], [T.finale, 1.0]], t);
   }
 
-  private subframe(ts: number, dt: number, i: number, n: number, frame: number): void {
+  /** 城市的一个子帧：镜像 → 几何缓冲 → 合成 → 雨与空中光效，结果留在 rig.comp */
+  private citySub(rig: Rig, view: (t: number) => CameraState, ts: number, dt: number, clock: (t: number) => number, i: number, frame: number): void {
     const {u, r} = this;
-    const t = cityTime(ts);
-    const c = cameraAt(t);
-    const aspect = this.w / this.h;
-    const jx = ((halton(i + 1, 2) - 0.5) * 2) / this.w;
-    const jy = ((halton(i + 1, 3) - 0.5) * 2) / this.h;
+    const t = clock(ts);
+    const c = view(t);
+    const aspect = rig.w / rig.h;
+    const jx = ((halton(i + 1, 2) - 0.5) * 2) / rig.w;
+    const jy = ((halton(i + 1, 3) - 0.5) * 2) / rig.h;
+    u.uRes.value.set(rig.w, rig.h);
+    u.uPxScale.value = rig.h / 1080;
     const near = keyed([[T.clap7, 0.06], [T.central, 0.25], [T.harbour, 0.4]], t);
     const far = 5200;
     const tan = Math.tan(c.fov / 2);
@@ -315,12 +337,12 @@ export class Film {
       u.uVP.value.copy(this.vp);
       u.uInvVP.value.copy(this.vp).invert();
       u.uEye.value.set(mc.pos[0], mc.pos[1], mc.pos[2]);
-      u.uPix.value = (2 * tan * M) / this.rtMir.height;
+      u.uPix.value = (2 * tan * M) / rig.mir.height;
       u.uMirror.value = 1;
       this.culler.set(this.vp);
       this.city.cull(this.culler, t, false);
-      this.clear(this.rtMir, [[0, 0, 0, 1e4]], true);
-      this.pSky.render(r, this.rtMir);
+      this.clear(rig.mir, [[0, 0, 0, 1e4]], true);
+      this.pSky.render(r, rig.mir);
       r.render(this.city.solid, this.cam);
       this.air(t, true);
     }
@@ -330,41 +352,43 @@ export class Film {
     u.uVP.value.copy(this.vp);
     u.uInvVP.value.copy(this.vp).invert();
     u.uEye.value.set(...c.pos);
-    u.uPix.value = (2 * tan) / this.h;
+    u.uPix.value = (2 * tan) / rig.h;
     u.uMirror.value = 0;
-    u.uMir.value = this.rtMir.texture;
+    u.uMir.value = rig.mir.texture;
     this.culler.set(this.vp);
     this.city.cull(this.culler, t, true);
-    this.clear(this.rtG, [[0, 0, 0, 0.9], [0, 0, 1e4, 0]], true);
+    this.clear(rig.g, [[0, 0, 0, 0.9], [0, 0, 1e4, 0]], true);
     r.render(this.city.solid, this.cam);
     r.render(this.city.ground, this.cam);
 
     // —— 3. 合成 ——
-    u.tC.value = this.rtG.textures[0];
-    u.tG.value = this.rtG.textures[1];
-    this.pComp.render(r, this.rtComp);
+    u.tC.value = rig.g.textures[0];
+    u.tG.value = rig.g.textures[1];
+    this.pComp.render(r, rig.comp);
 
     // —— 4. 雨丝与飞溅 ——
-    const t0 = cityTime(ts - dt / 2);
-    const t1 = cityTime(ts + dt / 2);
-    viewProj(this.vpSub[0], cameraAt(t0), aspect, near, far, jx, jy);
-    viewProj(this.vpSub[1], cameraAt(t1), aspect, near, far, jx, jy);
+    const t0 = clock(ts - dt / 2);
+    const t1 = clock(ts + dt / 2);
+    viewProj(this.vpSub[0], view(t0), aspect, near, far, jx, jy);
+    viewProj(this.vpSub[1], view(t1), aspect, near, far, jx, jy);
     u.uT.value.set(t0, t1, t);
     u.uBoxC.value.set(c.pos[0] + c.fwd[0] * 11, c.pos[1] + c.fwd[1] * 8, c.pos[2] + c.fwd[2] * 11);
     u.uRainGain.value = 11;
-    r.setRenderTarget(this.rtComp);
+    r.setRenderTarget(rig.comp);
     r.render(this.rain, this.cam);
     if (t >= T.drop && t < T.drop + 1.6) r.render(this.splash, this.cam);
     this.air(t, false);
-
-    // —— 5. 累积 ——
-    this.pAcc.mat.uniforms.tA.value = this.rtComp.textures[0];
-    this.pAcc.mat.uniforms.tB.value = this.rtComp.textures[1];
-    this.pAcc.mat.uniforms.uWeight.value = 1 / n;
-    this.pAcc.render(r, this.rtAcc);
   }
 
-  private post(t: number, frame: number, out: THREE.WebGLRenderTarget | null): void {
+  /** 把一个子帧按 1/n 累加进 32 位浮点缓冲 */
+  private accumulate(src: THREE.WebGLRenderTarget, n: number): void {
+    this.pAcc.mat.uniforms.tA.value = src.textures[0];
+    this.pAcc.mat.uniforms.tB.value = src.textures[1];
+    this.pAcc.mat.uniforms.uWeight.value = 1 / n;
+    this.pAcc.render(this.r, this.rtAcc);
+  }
+
+  private post(t: number, frame: number, out: THREE.WebGLRenderTarget, mode: 'film' | 'card' | 'cafe' = 'film'): void {
     const {r} = this;
     const d = this.pDown.mat.uniforms;
     let src: THREE.Texture = this.rtAcc.textures[0];
@@ -407,23 +431,119 @@ export class Film {
     f.uFrame.value = frame;
     f.uExposure.value = keyed([[T.drop, 1.0], [T.clap1, 1.0], [T.street, 1.02], [T.central, 1.1], [T.harbour, 1.15]], t);
     f.uFlash.value = 0.16 * downbeat(t, 0.12) + 0.1 * kick(t, 0.09) + 0.05 * clap(t, 0.06);
-    f.uBloom.value = 0.052;
+    f.uBloom.value = mode === 'cafe' ? 0.045 : 0.052;
+    f.uLinearOut.value = mode === 'card' ? 1 : 0;
+    f.uVig.value = mode === 'cafe' ? 0.42 : 0.5;
+    if (mode === 'cafe') {
+      f.uExposure.value = 1;
+      f.uFlash.value = 0;
+    }
     this.pFinal.render(r, out);
   }
 
   /** 渲染一帧到 rtOut；返回真正使用的子帧数 */
-  render(frame: number, override?: {samples?: number}): number {
+  render(frame: number, override?: {samples?: number; view?: CameraState; at?: number}): number {
     const t = frame / FPS;
     const n = override?.samples ?? samplesForFrame(frame, this.opt.base, this.opt.max);
-    this.prepare(cityTime(t), frame);
+    if (t >= T.release - 1e-6 && !override?.view) this.renderCafe(frame, n);
+    else this.renderCity(frame, n, this.rtOut, 'film', override);
+    return n;
+  }
+
+  private renderCity(frame: number, n: number, out: THREE.WebGLRenderTarget, mode: 'film' | 'card', o?: {view?: CameraState; at?: number}): void {
+    const t = frame / FPS;
+    const at = o?.at;
+    const clock = at !== undefined ? () => at : cityTime;
+    const view = o?.view ? () => o.view as CameraState : cameraAt;
+    this.prepare(clock(t), frame);
     this.clear(this.rtAcc, [[0, 0, 0, 0], [0, 0, 0, 0]]);
     const span = SHUTTER / FPS;
     for (let i = 0; i < n; i++) {
-      const ts = t + span * ((i + 0.5) / n - 0.5);
-      this.subframe(ts, span / n, i, n, frame);
+      this.citySub(this.rig, view, t + span * ((i + 0.5) / n - 0.5), span / n, clock, i, frame);
+      this.accumulate(this.rig.comp, n);
     }
-    this.post(cityTime(t), frame, this.rtOut);
-    return n;
+    this.post(clock(t), frame, out, mode);
+  }
+
+  /** 尾声：画芯（城市最后一帧）→ 窗外虚化的霓虹街 → 茶餐厅光线步进 */
+  private renderCafe(frame: number, n: number): void {
+    const {r, w, h} = this;
+    if (!this.pCafe) this.buildCafe();
+    const [pCafe, pBokeh, street, rtCard, rtCafe] = [this.pCafe, this.pBokeh, this.street, this.rtCard, this.rtCafe] as [Pass, Pass, Rig, THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
+    const t = frame / FPS;
+    const span = SHUTTER / FPS;
+
+    // 时钟停住之后画芯只算一次。统一用同一个帧号做随机种子，从哪一帧开始渲都得到同一张照片
+    const still = Math.ceil(FROZEN_AT * FPS) + 1;
+    const src = Math.min(frame, still);
+    const key = `${src}/${n}`;
+    if (this.cardKey !== (src === still ? `${still}` : key)) {
+      this.renderCity(src, n, rtCard, 'card');
+      this.cardKey = src === still ? `${still}` : key;
+    }
+
+    // 窗外：同一座城市、同一套着色器，二楼机位
+    const ts = t - STREET_SHIFT;
+    const {pos, look, fov} = WINDOW_VIEW;
+    const fwd = norm(sub(look, pos));
+    const right = norm(cross(fwd, [0, 1, 0] as V3));
+    const view: CameraState = {pos, fwd, right, up: cross(right, fwd), fov, roll: 0, speed: 0};
+    this.prepare(ts, frame, true);
+    this.citySub(street, () => view, ts, span, (x) => x, 0, frame);
+    const d = this.pDown.mat.uniforms;
+    d.tA.value = street.comp.textures[0];
+    d.uTexel.value.set(1 / street.w, 1 / street.h);
+    d.uFirst.value = 0;
+    this.pDown.render(r, this.rtBok[0]);
+    const bk = pBokeh.mat.uniforms;
+    const blur = (from: THREE.WebGLRenderTarget, to: THREE.WebGLRenderTarget, rad: number, boost: number): void => {
+      bk.tA.value = from.texture;
+      bk.uRad.value.set((rad * h) / w, rad);
+      bk.uBoost.value = boost;
+      pBokeh.render(r, to);
+    };
+    blur(this.rtBok[0], this.rtBok[1], 0.026, 2.2);
+    blur(this.rtBok[1], this.rtBok[2], 0.085, 0);
+
+    const c = pCafe.mat.uniforms;
+    c.uOutTan.value = Math.tan(fov / 2);
+    this.clear(this.rtAcc, [[0, 0, 0, 0], [0, 0, 0, 0]]);
+    for (let i = 0; i < n; i++) {
+      const x = t + span * ((i + 0.5) / n - 0.5);
+      const k = cafeCamera(x);
+      c.uTime.value = x;
+      c.uSub.value = i + (frame % 32) * 47;
+      c.uCP.value.set(...k.pos);
+      c.uCR.value.set(...k.right);
+      c.uCU.value.set(...k.up);
+      c.uCF.value.set(...k.fwd);
+      c.uCL.value.set(k.tan, w / h, k.focus, k.lens);
+      c.uJit.value.set(halton(i + 1, 2) - 0.5, halton(i + 1, 3) - 0.5);
+      c.uLit.value = k.lit;
+      pCafe.render(r, rtCafe);
+      this.accumulate(rtCafe, n);
+    }
+    this.post(t, frame, this.rtOut, 'cafe');
+  }
+
+  private buildCafe(): void {
+    const {w, h} = this;
+    this.street = makeRig(w / 2, h / 2, 0.62);
+    this.rtCard = target(w, h);
+    this.rtCard.texture.generateMipmaps = true;
+    this.rtCard.texture.minFilter = THREE.LinearMipmapLinearFilter;
+    this.rtCafe = target(w, h, {count: 2, linear: false});
+    this.rtBok = [target(w / 4, h / 4), target(w / 4, h / 4), target(w / 8, h / 8)];
+    const v3 = (): THREE.IUniform => ({value: new THREE.Vector3()});
+    const cells = this.city.cafeCells;
+    this.pBokeh = new Pass(FULLSCREEN_VERT, BOKEH_FRAG, {tA: {value: null}, uRad: {value: new THREE.Vector2()}, uBoost: {value: 0}});
+    this.pCafe = new Pass(FULLSCREEN_VERT, CAFE_FRAG, {
+      uNoise: this.u.uNoise, uTime: {value: 0}, uSub: {value: 0}, uEye: v3(),
+      uAtlas: this.u.uAtlas, tCard: {value: this.rtCard.texture}, tBokA: {value: this.rtBok[1].texture}, tBokB: {value: this.rtBok[2].texture},
+      uCP: v3(), uCR: v3(), uCU: v3(), uCF: v3(), uCL: {value: new THREE.Vector4()}, uJit: {value: new THREE.Vector2()},
+      uRes: {value: new THREE.Vector2(w, h)}, uLit: {value: 0}, uOutTan: {value: 1},
+      uGl: {value: cells.map((c) => new THREE.Vector4(c.u0, c.v0, c.u1, c.v1))}, uGw: {value: cells.map((c) => new THREE.Vector2(c.w, c.h))},
+    });
   }
 
   /** 同步读回像素（readPixels 会强制等待全部绘制命令完成），转成自上而下的 RGBA */
@@ -449,4 +569,3 @@ export class Film {
     return `chunks ${w.chunks.size} signs ${w.signs.length} lights ${w.lights.length}`;
   }
 }
-export const _unused = clamp;

@@ -3,7 +3,8 @@ import {T, kick} from '../film/timeline';
 import {CLASS_COUNT, CLASS_OF, SOLID_FRAGS, SOLID_VERT} from '../glsl/solid';
 import {GROUND_FRAG, GROUND_VERT} from '../glsl/ground';
 import {SIGN_FRAG, SIGN_VERT} from '../glsl/sign';
-import {ATLAS_H, ATLAS_W} from '../world/glyphs';
+import {CAFE_GLYPHS} from '../glsl/cafe';
+import {ATLAS_H, ATLAS_W, Cell, FontKey} from '../world/glyphs';
 import {WATER_FRAG} from '../glsl/water';
 import {BOATS, SHORE, boatAt, buildBoats, buildCentral} from '../world/central';
 import {ALLEY, STREET, buildCity} from '../world/street';
@@ -43,6 +44,7 @@ export class CityScene {
   readonly signMat: THREE.RawShaderMaterial;
   readonly groundMat: THREE.RawShaderMaterial;
   readonly waterMat: THREE.RawShaderMaterial;
+  readonly cafeCells: Cell[];
 
   constructor(shared: Uniforms) {
     const w = this.world;
@@ -77,6 +79,7 @@ export class CityScene {
     });
     this.buildGround();
     this.buildSea();
+    this.cafeCells = CAFE_GLYPHS.map(([kind, font, text]) => w.atlas[kind](font as FontKey, text));
     // 图集在所有招牌登记完字形之后才一次性生成
     this.atlas = dataTex(w.atlas.build(), ATLAS_W, ATLAS_H, THREE.RedFormat, THREE.UnsignedByteType, true);
   }

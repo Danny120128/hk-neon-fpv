@@ -56,13 +56,15 @@ const pull = (t: number): number => {
  * 城市自己的时钟。低频抽空（T.release）之后时间流速平滑降到 0：
  * 雨丝、水面、车灯由慢放变成一张静止的照片——明信片就是这样"定格"的。
  */
-const SLOW = 1.2;
+const SLOW = 0.9;
 export const cityTime = (t: number): number => {
   if (t <= T.release) return t;
   const x = Math.min(1, (t - T.release) / SLOW);
   return T.release + (SLOW / 3) * (1 - (1 - x) ** 3);
 };
 export const FREEZE = T.release + SLOW / 3;
+/** 城市时钟完全停住的影片时刻；此后明信片画芯不再变化，可以只渲一次 */
+export const FROZEN_AT = T.release + SLOW;
 
 const ts = KEYS.map((k) => k[0]);
 const sx = new Spline(ts, KEYS.map((k) => k[1][0]));
