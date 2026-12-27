@@ -49,7 +49,11 @@ uniform vec4 uDrop;       // 坠落颜料滴 xyz + 半径
 uniform vec4 uFogA;       // x 街巷雾密度 y 开阔雾密度 z 高度衰减 w 散射增益
 uniform vec3 uFogCol;
 uniform vec4 uFogB;       // 贴地雾颜色 + 厚度（米）
+uniform float uFogK;      // 贴地雾浓度
 uniform float uShell;     // 波前能量
+uniform vec4 uShellP[12]; // 焰火位置 + 起爆时刻
+uniform vec4 uShellC[12]; // 焰火颜色 + 半径
+uniform float uFire;      // >0 时计算焰火照亮的烟雾
 uniform float uPaper;     // 画纸亮度：城市点燃后人眼适应变暗
 in vec2 vUv;
 layout(location = 0) out vec4 oC;
@@ -248,8 +252,29 @@ void main() {
       float dy = P.y - uEye.y, k = 1.0 / uFogB.w;
       float e0 = exp(-max(uEye.y, 0.0) * k), e1 = exp(-max(P.y, 0.0) * k);
       float lowOd = abs(dy) > 0.5 ? dist * uFogB.w * abs(e0 - e1) / abs(dy) : dist * e0;
-      lowOd *= 0.0034 * (0.7 + 0.6 * vnoise(P.xz * 0.02 + uTime * 0.3));
-      hdr = mix(hdr, uFogB.rgb, 1.0 - exp(-lowOd));
+      lowOd *= uFogK * (0.7 + 0.6 * vnoise(P.xz * 0.02 + uTime * 0.3));
+      // 雾被不同颜色的招牌染成一段洋红、一段青蓝
+      float hue = smoothstep(0.36, 0.64, vnoise(vec2(P.x * 0.0075 + 7.0, P.z * 0.004)));
+      vec3 fc = mix(uFogB.rgb, uFogB.rgb * vec3(0.28, 1.15, 1.7), hue);
+      hdr = mix(hdr, fc, 1.0 - exp(-lowOd));
+    }
+  }
+
+  // 焰火的光打在硝烟和低云上：每枚弹周围一团有质感的彩色光雾
+  if (uFire > 0.0) {
+    for (int i = 0; i < 12; i++) {
+      float x = uTime - uShellP[i].w;
+      if (x < 0.0) continue;
+      vec3 q = uShellP[i].xyz - uEye;
+      float along = dot(q, dir);
+      if (along < 0.0 || along > dist + 40.0) continue;
+      float R = uShellC[i].w * (0.55 + 0.75 * (1.0 - exp(-3.0 * x)));
+      vec3 c0 = q - dir * along;
+      float b2 = dot(c0, c0) / (R * R);
+      if (b2 > 6.0) continue;
+      float smoke = fbm2((c0.xy + uShellP[i].xy) * 0.028 + float(i) * 3.7 + vec2(x * 0.25, -x * 0.1));
+      float e = (0.10 + 0.62 * exp(-x * 5.0)) * exp(-b2 * 1.25) * (0.25 + 1.5 * smoke * smoke);
+      hdr += mix(uShellC[i].rgb, vec3(1.0, 0.75, 0.55), 0.30 + 0.4 * exp(-x * 6.0)) * e;
     }
   }
 

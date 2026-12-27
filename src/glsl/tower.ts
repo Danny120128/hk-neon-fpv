@@ -193,6 +193,15 @@ void main() {
   } else {
     c = glass + offices(uv, tv, vec2(1.55, 2.15), seed, 0.62, lod) * 0.85 * pw;
   }
+  if (st < 2) {
+    // 普通楼宇也有自己的洗楼灯：楼冠一圈、中段几道，颜色按楼号取自霓虹色盘，随拍掌呼吸
+    float h = h1(seed * 2.7 + 3.0);
+    vec3 nc = h < 0.24 ? vec3(1.0, 0.07, 0.42) : h < 0.46 ? vec3(0.05, 0.55, 1.0) : h < 0.62 ? vec3(1.0, 0.36, 0.06) : h < 0.80 ? vec3(0.36, 0.12, 1.0) : vec3(0.05, 0.95, 0.62);
+    float up = Ht - vP.y;
+    float mul = exp(-max(up, 0.0) / (3.0 + Ht * 0.07)) * 0.85 + 0.30 * exp(-fract(vP.y / (Ht * 0.34)) * 7.0);
+    float on = step(0.30, h1(seed * 5.3 + 1.0));
+    c += nc * mul * on * (0.42 + 0.55 * uPulse.y + 0.35 * uPulse.z) * pw * (0.65 + 0.35 * smoothstep(0.2, 0.8, fract(uv.x / 3.1)));
+  }
   emit(c, N, 0.5);
 }`;
 export const TOWER_HEAD = CITY_HEAD;
@@ -218,22 +227,24 @@ void main() {
   emit(c, N, 0.95);
 }`;
 
-/** 中式硬帆：底部射灯打亮、撑条阴影、布料透光 */
+/** 中式硬帆：底部射灯打亮、逐幅鼓起的布面、撑条阴影、焰火从背后透光 */
 export const SAIL_FRAG = /* glsl */ `
 ${CITY_HEAD}
+uniform vec4 uSky;
 void main() {
   vec3 N = normalize(vN);
-  vec3 V = normalize(uEye - vP);
   float panels = vDat.z;
-  float f = fract(vUv.y * panels);
-  float weave = 0.86 + 0.14 * vnoise(vUv * vec2(90.0, 260.0)) ;
-  float stain = 0.62 + 0.55 * fbm2(vUv * vec2(3.0, 7.0) + vDat.y);
-  vec3 up = vec3(1.0, 0.50, 0.20) * (2.7 * exp(-vUv.y * 2.1) + 0.34);
-  float seam = smoothstep(0.0, 0.10, f) * smoothstep(1.0, 0.86, f);
-  float fold = 0.82 + 0.18 * sin(vUv.x * 21.0 + f * 2.0);
-  vec3 c = vCol * up * weave * stain * mix(0.45, 1.0, seam) * fold * (0.72 + 0.28 * abs(N.z));
-  c += vCol * cityAmb(vP, N) * 2.0;
-  // 城市背光透过布面
-  c += vCol * vec3(0.55, 0.30, 0.45) * 0.10 * (1.0 + uPulse.x);
+  float v = vUv.y * panels, f = fract(v), id = floor(v);
+  // 每一幅布都向下兜风：下半幅迎着射灯，上半幅落在撑竿阴影里
+  float belly = 0.30 + 0.85 * pow(1.0 - f, 1.7);
+  float seam = smoothstep(0.0, 0.05, f) * smoothstep(1.0, 0.93, f);
+  float cloth = smoothstep(0.0, 0.05, abs(fract(vUv.x * 5.0 + 0.5) - 0.5));
+  float wr = fbm2(vec2(vUv.x * 8.0 + id * 3.1 + vDat.y, f * 2.4 + id));
+  float weave = 0.90 + 0.10 * vnoise(vUv * vec2(120.0, 420.0));
+  float stain = 0.55 + 0.75 * fbm2(vUv * vec2(3.0, 9.0) + vDat.y * 0.7);
+  vec3 up = vec3(1.0, 0.44, 0.15) * (1.55 * exp(-vUv.y * 2.5) + 0.13);
+  vec3 c = vCol * up * belly * mix(0.22, 1.0, seam) * mix(0.72, 1.0, cloth) * (0.45 + 1.05 * wr) * weave * stain;
+  c += vCol * cityAmb(vP, N) * 1.6;
+  c += vCol * vec3(0.60, 0.30, 0.34) * (0.10 + 0.22 * uSky.z) * mix(0.4, 1.0, seam) * (0.6 + 0.8 * wr);
   emit(c, N, 0.4);
 }`;

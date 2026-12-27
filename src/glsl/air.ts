@@ -70,29 +70,37 @@ uniform float uPix;
 uniform vec2 uRes;
 uniform vec4 uShellP[12]; // 位置 + 起爆时刻
 uniform vec4 uShellC[12]; // 颜色 + 半径
+uniform vec4 uShellK[12]; // 花芯颜色 + 弹型
 out vec3 vC;
 out vec2 vS;
 out float vD;
-vec3 star(vec4 S, float R, float x) {
+vec3 star(vec4 S, float R, float x, float kind, float inner) {
   float z = aSeed.x * 2.0 - 1.0, a = aSeed.y * 6.28318;
   float r = sqrt(max(1.0 - z * z, 0.0));
   vec3 d = vec3(cos(a) * r, z, sin(a) * r);
-  float sp = 0.90 + 0.14 * aSeed.z;
-  vec3 p = d * R * sp * (1.0 - exp(-2.7 * x)) * 1.05;
-  p.y -= 5.2 * x * x;
+  // 真实礼花弹的星药装填不均：速度有散布，棕榈弹的枝条差异更大
+  float sp = (kind > 1.5 ? 0.74 + 0.36 * aSeed.z : 0.86 + 0.18 * aSeed.z) * mix(1.0, 0.44, inner);
+  float drag = kind > 0.5 && kind < 1.5 ? 2.25 : 2.8;
+  vec3 p = d * R * sp * (1.0 - exp(-drag * x)) * 1.05;
+  float g = kind > 0.5 && kind < 1.5 ? 17.0 : (kind > 1.5 ? 10.0 : 5.5);
+  p.y -= g * x * x * (0.8 + 0.4 * aSeed.w);
+  p.x += 3.0 * x * x;
   return S.xyz + p;
 }
 void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   vC = vec3(0.0); vS = vec2(0.0); vD = 0.0;
   int k = int(aIdx.x + 0.5);
-  vec4 S = uShellP[k], C = uShellC[k];
+  vec4 S = uShellP[k], C = uShellC[k], K = uShellK[k];
   float x = uTime - S.w;
   if (x < 0.0 || x > 2.6) return;
-  const float DT = 0.052;
+  bool willow = K.w > 0.5 && K.w < 1.5, palm = K.w > 1.5;
+  if (palm && aSeed.w > 0.24) return;
+  float inner = !willow && !palm ? step(aSeed.w, 0.30) : 0.0;
+  float DT = willow ? 0.088 : palm ? 0.070 : mix(0.040, 0.030, inner);
   float x1 = x - aIdx.y * DT, x0 = x1 - DT * 1.04;
   if (x1 <= 0.0) return;
-  vec3 p0 = star(S, C.w, max(x0, 0.0)), p1 = star(S, C.w, x1);
+  vec3 p0 = star(S, C.w, max(x0, 0.0), K.w, inner), p1 = star(S, C.w, x1, K.w, inner);
   vec4 a = uVP * vec4(p0, 1.0), b = uVP * vec4(p1, 1.0);
   if (a.w < 0.5 || b.w < 0.5) return;
   vec2 sa = a.xy / a.w * uRes * 0.5, sb = b.xy / b.w * uRes * 0.5;
@@ -100,18 +108,21 @@ void main() {
   float L = length(d);
   vec2 t = L > 1e-3 ? d / L : vec2(0.0, 1.0), n = vec2(-t.y, t.x);
   float dist = distance(p1, uEye);
-  float age = aIdx.y / 9.0;
-  float r = mix(0.42, 0.14, age) / (dist * uPix);
+  float age = aIdx.y / 10.0;
+  float r = mix(palm ? 0.95 : 0.46, 0.13, sqrt(age)) / (dist * uPix);
   float w = max(r, 0.8);
   vec2 s = mix(sa, sb, position.x) + t * (position.x * 2.0 - 1.0) * w * 0.5 + n * position.y * w;
   float z = mix(a.z / a.w, b.z / b.w, position.x);
   gl_Position = vec4(s / (uRes * 0.5), clamp(z, -1.0, 1.0), 1.0);
-  float life = smoothstep(2.3, 1.1 + 0.6 * aSeed.w, x);
-  float tw = 0.65 + 0.7 * h1(aSeed.w * 91.0 + floor(x * 26.0));
-  float e = life * mix(1.0, tw, smoothstep(0.5, 1.2, x)) * pow(1.0 - age, 1.7);
-  vec3 c = mix(C.rgb, vec3(1.0, 0.92, 0.78), 0.75 * exp(-x * 5.0) + 0.10 * step(aIdx.y, 0.5));
-  c = mix(c, vec3(1.0, 0.55, 0.18), smoothstep(0.1, 1.0, age) * 0.5);
-  vC = c * e * (13.0 + 40.0 * exp(-x * 9.0)) * min(1.0, r / w);
+  float life = smoothstep(willow ? 2.6 : 2.2, 1.1 + 0.6 * aSeed.w, x);
+  float tw = 0.55 + 0.9 * h1(aSeed.w * 91.0 + floor(x * 26.0) + aIdx.y);
+  float e = life * mix(1.0, tw, smoothstep(0.4, 1.0, x)) * pow(1.0 - age, willow ? 1.1 : 1.8);
+  vec3 base = mix(C.rgb, K.rgb, inner);
+  vec3 c = mix(base, vec3(1.0, 0.92, 0.78), 0.8 * exp(-x * 5.5) + 0.16 * step(aIdx.y, 0.5));
+  c = mix(c, vec3(1.0, 0.42, 0.10), smoothstep(0.05, 1.0, age) * (willow || palm ? 0.8 : 0.35));
+  // 刚起爆时所有星点挤在一处，单颗亮度要压低，否则会糊成一个白球
+  float crowd = mix(0.25, 1.0, smoothstep(0.0, 0.22, x));
+  vC = c * e * crowd * (palm ? 15.0 : willow ? 9.0 : 12.0) * (1.0 + 1.6 * exp(-x * 8.0)) * min(1.0, r / w);
   vS = vec2(position.x * 2.0 - 1.0, position.y);
   vD = dist;
 }`;

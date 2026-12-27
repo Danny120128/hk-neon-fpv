@@ -115,7 +115,7 @@ void main() {
   vec3 hdr = vec3(textureLod(tHdr, vUv + ca, 0.0).r, h.g, textureLod(tHdr, vUv - ca, 0.0).b);
   vec3 bl = vec3(textureLod(tBloom, vUv + ca, 0.0).r, textureLod(tBloom, vUv, 0.0).g, textureLod(tBloom, vUv - ca, 0.0).b);
   vec3 st = textureLod(tStreak, vUv, 0.0).rgb;
-  hdr = hdr + bl * uBloom + st;
+  hdr = hdr + bl * uBloom + st * vec3(0.30, 0.34, 0.42);
   hdr *= uExposure * (1.0 + uFlash);
   // 镜头暗角只压彩色世界，画纸有自己的暗部
   hdr *= 1.0 - uVig * smoothstep(0.12, 0.95, r2);
@@ -145,7 +145,7 @@ void main() {
   for (int i = -4; i <= 4; i++) {
     float w = exp(-float(i * i) * 0.16);
     vec3 s = textureLod(tA, vUv + vec2(float(i) * uTexel.x, 0.0), 0.0).rgb;
-    if (uFirst > 0.5) s = max(s - 5.0, 0.0);
+    if (uFirst > 0.5) s = min(max(s - 5.0, 0.0), vec3(7.0));
     c += s * w;
     ws += w;
   }

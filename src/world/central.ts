@@ -420,7 +420,7 @@ export const junk = (w: World, key: string): void => {
           const b = pt(i, j / S, k + 1);
           const c = pt(i, (j + 1) / S, k + 1);
           const d = pt(i, (j + 1) / S, k);
-          const m: Mat = {id: MAT.SAIL, c: [0.72, 0.045, 0.03], seed: mx, p0: P, p1: h};
+          const m: Mat = {id: MAT.SAIL, c: [0.80, 0.115, 0.075], seed: mx, p0: P, p1: h};
           const uv: [number, number, number, number] = [k / C, (i + j / S) / P, (k + 1) / C, (i + (j + 1) / S) / P];
           w.g.quad(b, a, d, c, m, [uv[2], uv[1], uv[0], uv[3]]);
           w.g.quad(a, b, c, d, m, uv);
@@ -566,6 +566,57 @@ export const buildCentral = (w: World): void => {
   void k;
 };
 
+/** 停在航道边的邮轮：满船舷窗与从船头拉到船尾的彩灯，机头甩过海面时提供一整排光源 */
+export const cruise = (w: World, key: string): void => {
+  w.chunk(key);
+  const L = 148;
+  const N = 18;
+  const white: Mat = {id: MAT.PAINT, c: hex(0xf1f1ec), seed: 5};
+  const navy: Mat = {id: MAT.PAINT, c: hex(0x16264a), seed: 2};
+  const secs: V3[][] = [];
+  for (let i = 0; i <= N; i++) {
+    const u = i / N;
+    const z = mix(-L / 2, L / 2, u);
+    const hw = 9.2 * Math.pow(Math.max(0, 1 - Math.pow(Math.max(0, (u - 0.62) / 0.4), 2.2)), 0.8) * (u < 0.06 ? 0.86 + u * 2.3 : 1) + 0.15;
+    const sheer = 2.6 * Math.pow(Math.max(0, (u - 0.7) / 0.3), 2);
+    const r: [number, number][] = [[hw * 0.7, -0.6], [hw * 0.95, 1.8], [hw, 3.0 + sheer], [hw, 7.0 + sheer]];
+    secs.push([...r.map(([x, y]) => [x, y, z] as V3), ...r.slice().reverse().map(([x, y]) => [-x, y, z] as V3)]);
+  }
+  w.g.loft(secs, (_, k) => (k === 1 || k === 5 ? navy : white));
+  const decks = 7;
+  for (let d = 0; d < decks; d++) {
+    const y = 7 + d * 2.7;
+    const z0 = -L / 2 + 6 + d * 2.2;
+    const z1 = L / 2 - 26 - d * 4.6;
+    const hw = 8.8 - d * 0.28;
+    const len = z1 - z0;
+    const cz = (z0 + z1) / 2;
+    w.g.box(WORLD, 0, y + 2.55, cz, hw * 2 + 0.9, 0.3, len + 1.2, white);
+    for (const s of [-1, 1]) {
+      const x = s * hw;
+      const a: V3 = [x, y, s > 0 ? z1 : z0];
+      const b: V3 = [x, y, s > 0 ? z0 : z1];
+      w.g.quad(a, b, [x, y + 2.4, b[2]], [x, y + 2.4, a[2]], tower(TOWER.BOAT, hex(0xe8e4d8), 30 + d * 3 + s, 60), [0, 0, len, 2.9], [s, 0, 0]);
+      line(w.g, [s * (hw + 0.5), y + 2.75, z0], [s * (hw + 0.5), y + 2.75, z1], 0.09, edge(d % 2 ? [1, 0.72, 0.34] : [0.55, 0.8, 1], 3.2, 0));
+      const zz = s > 0 ? z1 : z0;
+      w.g.quad([-hw * s, y, zz], [hw * s, y, zz], [hw * s, y + 2.4, zz], [-hw * s, y + 2.4, zz], tower(TOWER.BOAT, hex(0xe8e4d8), 60 + d, 60), [0, 0, hw * 2, 2.9], [0, 0, s]);
+    }
+  }
+  const top = 7 + decks * 2.7;
+  w.g.box(WORLD, 0, top + 4.2, -24, 7, 8.4, 11, navy);
+  for (const s of [-1, 1]) line(w.g, [s * 3.7, top + 1, -29.6], [s * 3.7, top + 8.2, -29.6], 0.12, edge([1, 0.2, 0.3], 7, 1));
+  // 挂满全船的彩灯：两段悬链线
+  const mast: V3 = [0, top + 15, 6];
+  w.g.cyl([0, top, 6], mast, 0.22, 6, white);
+  for (const [a, b] of [[[0, 10, L / 2 - 3], mast], [mast, [0, top + 9, -24]], [[0, top + 9, -24], [0, 9, -L / 2 + 2]]] as [V3, V3][]) {
+    for (let i = 0; i <= 26; i++) {
+      const u = i / 26;
+      const y = mix(a[1], b[1], u) - 2.4 * 4 * u * (1 - u);
+      w.g.box(WORLD, 0, y, mix(a[2], b[2], u), 0.42, 0.42, 0.42, {id: MAT.LAMP, c: hex(i % 3 === 0 ? 0xffd38a : i % 3 === 1 ? 0xff5a7a : 0x7ad8ff), p0: 13});
+    }
+  }
+};
+
 /** 对岸九龙：只在俯冲出海的一秒里作为远景灯火出现 */
 const kowloon = (w: World): void => {
   const rng = new Rng(852);
@@ -584,7 +635,8 @@ export interface Boat {key: string; pos: V3; vel: V3; yaw: number; bob: number}
 export const BOATS: Boat[] = [
   {key: 'w:ferry', pos: [-22.5, 0, -413], vel: [0, 0, -4.5], yaw: 0, bob: 1.0},
   {key: 'w:ferry', pos: [96, 0, -612], vel: [-5, 0, 0], yaw: Math.PI / 2, bob: 0.7},
-  {key: 'w:junk', pos: [21, 0, -1012], vel: [-1.2, 0, 0], yaw: 0.16, bob: 0.4},
+  {key: 'w:junk', pos: [33, 0, -978], vel: [-1.2, 0, 0], yaw: 0.2, bob: 0.4},
+  {key: 'w:cruise', pos: [318, 0, -505], vel: [0, 0, 1.2], yaw: 0.27, bob: 0.25},
 ];
 export const boatAt = (b: Boat, t: number): V3 => {
   const x = t - T.finale;
@@ -593,4 +645,5 @@ export const boatAt = (b: Boat, t: number): V3 => {
 export const buildBoats = (w: World): void => {
   starFerry(w, 'w:ferry');
   junk(w, 'w:junk');
+  cruise(w, 'w:cruise');
 };

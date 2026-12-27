@@ -113,11 +113,11 @@ export class Film {
       uSky: {value: new THREE.Vector4(1, 1, 0, 0)},
       tC: {value: null}, tG: {value: null},
       uDraw: {value: 1}, uBoil: {value: 0}, uInk: {value: -1}, uDrop: {value: new THREE.Vector4(0, 0, 0, 0)},
-      uFogA: {value: new THREE.Vector4(0.02, 0.0005, 0.006, 1)}, uFogCol: {value: new THREE.Vector3()}, uFogB: {value: new THREE.Vector4()}, uShell: {value: 0}, uPaper: {value: 1},
+      uFogA: {value: new THREE.Vector4(0.02, 0.0005, 0.006, 1)}, uFogCol: {value: new THREE.Vector3()}, uFogB: {value: new THREE.Vector4()}, uFogK: {value: 0}, uShell: {value: 0}, uPaper: {value: 1},
       uVP0: {value: this.vpSub[0]}, uVP1: {value: this.vpSub[1]}, uT: {value: new THREE.Vector3()}, uT0: {value: T.drop},
       uPulse: {value: new THREE.Vector4()}, uIgn: {value: new THREE.Vector4(-7, 20, -60, 0)}, uSince: {value: 9},
       uBoatA: {value: new THREE.Vector4()}, uBoatB: {value: new THREE.Vector4()}, uBeams: {value: 0},
-      uShellP: {value: SHELLS.map((x) => new THREE.Vector4(...x.p, x.t))}, uShellC: {value: SHELLS.map((x) => new THREE.Vector4(...x.col, x.r))},
+      uShellP: {value: SHELLS.map((x) => new THREE.Vector4(...x.p, x.t))}, uShellC: {value: SHELLS.map((x) => new THREE.Vector4(...x.col, x.r))}, uShellK: {value: SHELLS.map((x) => new THREE.Vector4(...x.core, x.kind))}, uFire: {value: 0},
       uBoxC: {value: new THREE.Vector3()}, uBox: {value: new THREE.Vector3(34, 20, 34)}, uWind: {value: new THREE.Vector3(0.9, -9.2, 0.7)}, uRainGain: {value: 1},
     };
 
@@ -259,8 +259,9 @@ export class Film {
     u.uFogA.value.set(keyed([[T.drop, 0.030], [T.street, 0.021], [T.clap7, 0.017]], t) * (0.0 + street), keyed([[T.clap7, 0.0006], [T.clap9, 0.00115], [T.harbour, 0.0009], [T.finale, 0.00075]], t), 0.0065, 0.26);
     u.uFogCol.value.set(0.050, 0.032, 0.052).multiplyScalar(1 + 0.5 * downbeat(t, 0.4));
     const fire = fireGlow(t);
-    const lowFog = 1.0 + 0.7 * downbeat(t, 0.45) + 0.35 * kick(t, 0.2) + 0.6 * fireGlow(t);
+    const lowFog = 1.0 + 0.45 * downbeat(t, 0.45) + 0.25 * kick(t, 0.2) + 0.25 * fire;
     u.uFogB.value.set(0.17 * lowFog, 0.082 * lowFog, 0.105 * lowFog, t < T.clap7 ? 0 : 20);
+    u.uFogK.value = keyed([[T.clap7, 0.0034], [T.kick10, 0.0030], [T.harbour, 0.0018], [T.clap13, 0.0011], [T.finale, 0.0009]], t);
     u.uSky.value.set(1 + 0.25 * fire, 1, 0.7 * downbeat(t, 0.4) + 0.25 * kick(t, 0.2) + 0.55 * fire, t);
     const last = KICK_TIMES.filter((x) => x <= t).pop();
     u.uSince.value = last === undefined ? 9 : t - last;
@@ -280,6 +281,7 @@ export class Film {
     const tan = Math.tan(c.fov / 2);
 
     u.uTime.value = t;
+    u.uFire.value = t >= T.finale ? 1 : 0;
     u.uSub.value = i + (frame % 32) * 47;
     u.uWave.value.w = waveUniform(t);
     u.uImpact.value = t >= T.drop && t < T.drop + 1.6 ? t - T.drop : -1;
@@ -292,7 +294,9 @@ export class Film {
       const s = Math.hypot(b.vel[0], b.vel[2]) || 1;
       (k ? u.uBoatB : u.uBoatA).value.set(p[0], p[2], b.vel[0] / s, b.vel[2] / s);
     });
-    u.uIgn.value.w = t < T.central ? 0 : Math.min(2000, (t - T.central) * 330 + (t > T.clap9 ? 2000 : 0));
+    // 中环通电：重拍瞬间先点亮近处一圈楼，再加速扫向海边
+    const ig = t - T.central;
+    u.uIgn.value.w = ig < 0 ? 0 : t > T.clap9 + 0.1 ? 2000 : 85 * (1 - Math.exp(-ig / 0.035)) + 330 * ig + 420 * ig * ig;
 
     // —— 1. 平面镜像 ——
     {

@@ -256,8 +256,9 @@ export class CityScene {
           v = c.visible(lo, hi);
         } else if (it.boat !== undefined) {
           const p = boatAt(BOATS[it.boat], t);
-          for (let k = 0; k < 3; k++) { lo[k] = p[k] - 18; hi[k] = p[k] + 18; }
-          hi[1] = 30;
+          const R = BOATS[it.boat].key === 'w:cruise' ? 80 : 18;
+          for (let k = 0; k < 3; k++) { lo[k] = p[k] - R; hi[k] = p[k] + R; }
+          hi[1] = 46;
           v = c.visible(lo, hi);
         } else v = c.visible(it.min, it.max);
       }

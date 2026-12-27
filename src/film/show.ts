@@ -1,23 +1,27 @@
 import {V3} from '../world/math';
 import {Rng, hash} from '../world/rng';
 import {NEON} from '../world/world';
-import {T} from './timeline';
+import {BPM, T} from './timeline';
 
-/** 最后一击的焰火：12 枚，第一批与 T.finale 的底鼓同帧起爆 */
-export interface Shell {p: V3; t: number; col: V3; r: number}
+/**
+ * 最后一击的焰火。第一批三枚与 T.finale 的底鼓同帧起爆，其余按十六分音符（0.163s）跟进。
+ * kind：0 牡丹（双层花芯）  1 金色垂柳（长尾下坠）  2 棕榈（少而粗的枝条）
+ */
+export interface Shell {p: V3; t: number; col: V3; r: number; kind: number; core: V3}
 export const SHELLS: Shell[] = (() => {
-  const mk = (x: number, y: number, z: number, dt: number, col: V3, r: number): Shell => ({p: [x, y, z], t: T.finale + dt, col, r});
-  const gold: V3 = [1, 0.5, 0.14];
-  const red: V3 = [1, 0.06, 0.08];
-  const mag: V3 = [1, 0.08, 0.5];
-  const cyan: V3 = [0.1, 0.65, 1];
-  const vio: V3 = [0.42, 0.14, 1];
-  const grn: V3 = [0.16, 1, 0.42];
+  const S = 60 / BPM / 4;
+  const mk = (x: number, y: number, z: number, step: number, col: V3, r: number, kind = 0, core: V3 = [1, 0.8, 0.5]): Shell => ({p: [x, y, z], t: T.finale + step * S, col, r, kind, core});
+  const gold: V3 = [1, 0.46, 0.11];
+  const red: V3 = [1, 0.05, 0.07];
+  const mag: V3 = [1, 0.07, 0.46];
+  const cyan: V3 = [0.08, 0.6, 1];
+  const vio: V3 = [0.40, 0.12, 1];
+  const grn: V3 = [0.14, 1, 0.42];
   return [
-    mk(8, 226, -300, 0, gold, 62), mk(116, 208, -310, 0, red, 50), mk(-46, 196, -330, 0.02, mag, 46),
-    mk(196, 184, -360, 0.10, cyan, 48), mk(66, 262, -330, 0.13, vio, 54), mk(-200, 196, -350, 0.12, gold, 48),
-    mk(-150, 250, -340, 0.2, red, 48), mk(150, 268, -350, 0.24, gold, 60), mk(260, 238, -360, 0.27, mag, 48),
-    mk(-270, 236, -360, 0.29, cyan, 46), mk(26, 176, -420, 0.33, grn, 32), mk(-88, 286, -350, 0.31, gold, 44),
+    mk(34, 252, -330, 0, gold, 96, 1), mk(-158, 234, -340, 0, red, 66, 0, cyan), mk(186, 226, -350, 0, mag, 60, 0, gold),
+    mk(-62, 280, -350, 1, cyan, 50, 0, mag), mk(118, 284, -360, 1, vio, 46, 0, gold),
+    mk(-256, 196, -360, 2, gold, 52, 2), mk(262, 272, -370, 2, red, 44, 2), mk(-116, 184, -380, 2, mag, 30, 0, cyan),
+    mk(98, 190, -390, 3, cyan, 32, 0, red), mk(-228, 280, -360, 3, vio, 40, 0, gold), mk(272, 176, -390, 3, grn, 30, 0, gold), mk(-12, 188, -410, 3, red, 28, 0, gold),
   ];
 })();
 /** 焰火照亮低云与雾 */
@@ -26,7 +30,7 @@ export const fireGlow = (t: number): number => {
   for (const s of SHELLS) if (t >= s.t) e += Math.exp(-(t - s.t) * 3.2) * (s.r / 50) * 0.32;
   return e;
 };
-export const STARS = {perShell: 118, segments: 9};
+export const STARS = {perShell: 170, segments: 10};
 
 export const buildStars = (): {seed: Float32Array; idx: Float32Array; count: number} => {
   const n = SHELLS.length * STARS.perShell * STARS.segments;
