@@ -105,7 +105,9 @@ void lightAt(vec3 P, vec3 N, out vec3 E, out vec3 L, out vec3 Lc) {
   vec4 r = texture(uVr, tc), g = texture(uVg, tc), b = texture(uVb, tc);
   vec4 k = vec4(N * 0.5, 0.25);
   a *= uLightGain;
-  E = max(vec3(dot(r, k), dot(g, k), dot(b, k)), 0.0) * a;
+  // 背向主光的面不会全黑：窄巷里的光要弹好几次，朝下的面还能接到湿地返上来的
+  vec3 bounce = vec3(r.w, g.w, b.w) * (0.040 + 0.045 * max(-N.y, 0.0));
+  E = max(vec3(dot(r, k), dot(g, k), dot(b, k)), bounce) * a;
   vec3 d = r.xyz * 0.35 + g.xyz * 0.5 + b.xyz * 0.25;
   L = normalize(d + vec3(0.0, 1e-4, 0.0));
   Lc = max(vec3(dot(r.xyz, L), dot(g.xyz, L), dot(b.xyz, L)), 0.0) * a;

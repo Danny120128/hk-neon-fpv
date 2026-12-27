@@ -491,7 +491,8 @@ void main() {
       tone = 0.6 + 0.2 * sin(k * 6.2832) * fade - 0.25 * tag;
     } else if (vDat.z > 1.5) {
       float k = vUv.x / 0.12;
-      N = normalize(N + normalize(cross(vec3(0.0, 1.0, 0.0), N)) * cos(k * 6.2832) * 0.5);
+      vec3 T = abs(N.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), N)); // 风管顶、底面不能拿竖直方向叉乘
+      N = normalize(N + T * cos(k * 6.2832) * 0.5);
       float rust = smoothstep(0.52, 0.78, fbm2(vUv * vec2(3.0, 0.7) + seed));
       alb = mix(alb, vec3(0.16, 0.06, 0.025), rust);
       tone = 0.62 + 0.14 * sin(k * 6.2832) - 0.25 * rust;
