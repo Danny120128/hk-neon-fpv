@@ -100,7 +100,7 @@ const draft = async () => {
   console.log(`✔ ${rel(out)}  ${width}×${height} @${fps}fps  用时 ${human((Date.now() - t0) / 1000)}`);
 };
 
-/** 源码指纹：代码或参数一变，旧帧就作废 */
+/** 源码指纹：代码、依赖版本或参数一变，旧帧就作废；软件与硬件渲染的帧也不混用 */
 const fingerprint = (o) => {
   const h = crypto.createHash('sha1').update(JSON.stringify(o));
   const walk = (d) => {
@@ -111,6 +111,7 @@ const fingerprint = (o) => {
     }
   };
   walk(path.join(ROOT, 'src'));
+  h.update(fs.readFileSync(path.join(ROOT, 'package-lock.json')));
   return h.digest('hex');
 };
 
@@ -128,7 +129,7 @@ const final = async () => {
   const comp = await composition(serveUrl, be.options, inputProps);
 
   // 断点续渲：参数与源码指纹一致时，已经落盘的帧直接沿用
-  const print = fingerprint({width, height, base, max});
+  const print = fingerprint({width, height, base, max, gpu: be.gpu});
   const mf = path.join(dir, 'manifest.json');
   const old = fs.existsSync(mf) ? JSON.parse(fs.readFileSync(mf, 'utf8')) : null;
   if (old?.print !== print) {

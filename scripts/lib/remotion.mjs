@@ -6,9 +6,25 @@ import {ROOT, localBrowser, nvidia} from './env.mjs';
 
 const TIMEOUT = 30 * 60 * 1000; // 单帧上限：CPU 上 4K 40 次子采样也够用
 
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === 'EPERM';
+  }
+};
+
+/** 每个进程用自己的打包目录，审图和草稿可以同时跑；顺手清掉中途被杀的进程留下的 */
 export const makeBundle = async () => {
-  const outDir = path.join(ROOT, '.cache', 'bundle');
-  fs.rmSync(outDir, {recursive: true, force: true});
+  const cache = path.join(ROOT, '.cache');
+  fs.mkdirSync(cache, {recursive: true});
+  for (const d of fs.readdirSync(cache)) {
+    const pid = Number(/^bundle-(\d+)$/.exec(d)?.[1]);
+    if (pid && (pid === process.pid || !alive(pid))) fs.rmSync(path.join(cache, d), {recursive: true, force: true});
+  }
+  const outDir = path.join(cache, `bundle-${process.pid}`);
+  process.on('exit', () => fs.rmSync(outDir, {recursive: true, force: true}));
   const t = Date.now();
   const serveUrl = await bundle({entryPoint: path.join(ROOT, 'src', 'index.ts'), outDir, publicDir: path.join(ROOT, 'public'), onProgress: () => undefined});
   console.log(`• 打包完成 ${((Date.now() - t) / 1000).toFixed(1)}s`);
@@ -19,7 +35,8 @@ const backend = (gl) => {
   // 软件渲染用无头外壳；硬件渲染必须用完整的 Chrome for Testing，无头外壳不带 GPU 进程所需的显示后端
   const soft = gl === 'swangle' || gl === 'swiftshader';
   return {
-    chromiumOptions: {gl, ...(soft ? {flags: {'enable-unsafe-swiftshader': true}} : {})},
+    // 一帧要连画 40 个子帧，GPU 看门狗会把这种长任务当成卡死，把 GPU 进程杀掉
+    chromiumOptions: {gl, flags: soft ? {'enable-unsafe-swiftshader': true} : {'disable-gpu-watchdog': true}},
     chromeMode: soft ? 'headless-shell' : 'chrome-for-testing',
     browserExecutable: soft ? localBrowser() : (process.env.BROWSER_EXECUTABLE ?? null),
     timeoutInMilliseconds: TIMEOUT,
