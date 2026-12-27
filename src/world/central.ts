@@ -1,5 +1,5 @@
 import {V3, add, mix, norm, sub} from './math';
-import {Frame, Geo, MAT, Mat, SKIP, WORLD, hex, local} from './mesh';
+import {Frame, Geo, MAT, Mat, SKIP, WORLD, catenary, hex, local} from './mesh';
 import {Rng} from './rng';
 import {NEON, SIGN_STYLE, World} from './world';
 import {positionAt} from '../film/path';
@@ -566,40 +566,39 @@ export const buildCentral = (w: World): void => {
 };
 
 /**
- * 航道灯标：倒飞出港时，每半拍从一对红绿灯标之间掠过，灯随底鼓闪。
- * 坐标直接取航线在那一拍的位置，改航线、换音乐都会自动对齐。
+ * 倒飞出港时穿过的灯门：每个八分音一道，两侧灯桩，中间拉一串灯泡。
+ * 只用点状灯，快门内掠过时拖成一条条细光轨；整根发光的灯管会拖成两块色板，把天际线挡掉。
  */
 const fairway = (w: World): void => {
   w.chunk('c:fairway');
-  const steel: Mat = {id: MAT.METAL, c: hex(0x7c868c), seed: 4};
-  const H = 11.5;
-  const mark = (x: number, z: number, inner: number, col: V3, paint: number): void => {
-    const body: Mat = {id: MAT.PAINT, c: hex(paint), seed: 6};
-    w.g.cyl([x, -1.2, z], [x, 2.3, z], 1.15, 12, body);
-    w.g.box(WORLD, x, 2.4, z, 3.1, 0.22, 3.1, steel);
+  const steel: Mat = {id: MAT.METAL, c: hex(0x4a5258), seed: 4};
+  const bulb = ([x, y, z]: V3, s: number, c: V3, p0: number): void => w.g.box(WORLD, x, y, z, s, s, s, {id: MAT.LAMP, c, p0});
+  const post = (x: number, z: number, H: number, inner: number, col: V3): void => {
+    // 海面上没有光场，浮筒的颜色来自自己顶上那几盏灯
+    w.g.cyl([x, -1.2, z], [x, 1.5, z], 0.85, 12, {id: MAT.LAMP, c: col, p0: 0.3, p1: 1}, true);
     const leg = (i: number, j: number, y: number): V3 => {
-      const r = mix(1.15, 0.42, (y - 2.5) / (H - 3.3));
+      const r = mix(0.42, 0.13, (y - 1.5) / (H - 1.5));
       return [x + i * r, y, z + j * r];
     };
     const C: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
     C.forEach(([i, j], k) => {
       const [i1, j1] = C[(k + 1) % 4];
-      w.g.cyl(leg(i, j, 2.5), leg(i, j, H - 0.8), 0.08, 5, steel);
-      // 灯管只装在靠航道的一侧：掠过时拖成一层透得出城市的光纱，而不是一堵色墙
-      if (i === inner) line(w.g, leg(i * 1.08, j * 1.08, 2.9), leg(i * 1.08, j * 1.08, H - 1), 0.065, edge(col, 6.5, 1));
-      for (let y = 3.6; y < H - 1; y += 2.1) w.g.cyl(leg(i, j, y), leg(i1, j1, y), 0.05, 4, steel);
-      for (let y = 3.6; y < H - 2.5; y += 2.1) w.g.cyl(leg(i, j, y), leg(i1, j1, y + 2.1), 0.035, 4, steel);
+      w.g.cyl(leg(i, j, 1.5), leg(i, j, H), 0.035, 4, steel);
+      for (let y = 2.6; y < H; y += 1.7) w.g.cyl(leg(i, j, y), leg(i1, j1, y), 0.02, 3, steel);
     });
-    w.g.box(WORLD, x, H - 0.7, z, 1.3, 0.14, 1.3, steel);
-    w.g.box(WORLD, x, H - 0.25, z, 0.62, 0.72, 0.62, {id: MAT.LAMP, c: col, p0: 20});
-    w.g.cyl([x, H + 0.1, z], [x, H + 1.1, z], 0.05, 5, steel);
-    w.collide([x - 1.6, 0, z - 1.6], [x + 1.6, H + 1, z + 1.6], 'beacon');
+    for (let k = 0; k < 4; k++) bulb([x + inner * 0.4, mix(2.5, H - 0.7, k / 3), z], 0.2, col, 17);
+    w.collide([x - 0.9, 0, z - 0.9], [x + 0.9, H + 0.2, z + 0.9], 'beacon');
   };
   for (let b = 13.5; b < 16; b += 0.5) {
-    const [x, , z] = positionAt(beatTime(b));
+    const [x, y, z] = positionAt(beatTime(b));
     // 镜头朝后，物体要落到机身后几米才进画，所以往岸边让一点，正好在拍点入画
-    mark(x + 10.5, z + 6.5, -1, [1, 0.06, 0.16], 0xa3141c);
-    mark(x - 10.5, z + 6.5, 1, [0.05, 1, 0.48], 0x0f7a45);
+    const gz = z + 6.5;
+    const H = Math.min(16, Math.max(10.5, y + 5.4));
+    post(x + 10.5, gz, H, -1, [1, 0.06, 0.16]);
+    post(x - 10.5, gz, H, 1, [0.05, 1, 0.48]);
+    const wire = catenary([x - 10.5, H, gz], [x + 10.5, H, gz], 0.9, 18);
+    w.g.tube(wire, 0.014, 4, {id: MAT.WIRE, c: [0.04, 0.04, 0.045]}, true);
+    wire.slice(1, -1).forEach(([px, py, pz], i) => bulb([px, py - 0.12, pz], 0.12, i % 3 === 1 ? [1, 0.2, 0.42] : [1, 0.62, 0.26], 15));
   }
 };
 
