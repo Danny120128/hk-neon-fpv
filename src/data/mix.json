@@ -1,4 +1,4 @@
 {
   "music": {"file": "bgm.mp3", "fadeFrom": 13.1, "fadeTo": 13.93},
-  "rain": {"file": "rain-on-glass.wav", "from": 13.2, "to": 15.0}
+  "rain": {"file": "rain-on-glass.wav", "from": 13.2, "fadeFrom": 14.55, "to": 15.0}
 }

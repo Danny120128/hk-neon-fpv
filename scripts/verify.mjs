@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * 成片自检：规格、黑帧、静止/重复帧、闪帧、音轨、维港收成明信片那一帧的衔接、片尾人声有没有漏出来。
+ * 成片自检：规格、黑帧、静止/重复帧、闪帧、音轨、维港收成明信片那一帧的衔接、
+ * 片尾人声有没有漏出来、雨声里有没有带音高的"叮咚"、最后是不是真的收到静音。
  *   node scripts/verify.mjs out/hk-neon-fpv-1080p.mp4
  */
 import {execFileSync, spawn} from 'node:child_process';
@@ -46,7 +47,55 @@ const musicLeak = (file) => {
   let lag = 0;
   for (let d = -PAD; d <= PAD; d++) if (ref.at(d) > ref.at(lag)) lag = d;
   const tail = project(mix.music.fadeTo + 0.05, 14.9, lag, 1);
-  return {song: dbfs(tail.y) + 20 * Math.log10(Math.max(1e-6, Math.abs(tail.gain))), raw: dbfs(tail.y), all: dbfs(tail.x)};
+  return {song: dbfs(tail.y) + 20 * Math.log10(Math.max(1e-6, Math.abs(tail.gain))), raw: dbfs(tail.y)};
+};
+
+/** 功率谱（汉宁窗，基 2 FFT） */
+const spectrum = (x, at, n) => {
+  const re = Float64Array.from({length: n}, (_, i) => x[at + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n)));
+  const im = new Float64Array(n);
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) [re[i], re[j]] = [re[j], re[i]];
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    for (let i = 0; i < n; i += len) {
+      for (let k = 0; k < len / 2; k++) {
+        const c = Math.cos((-2 * Math.PI * k) / len);
+        const s = Math.sin((-2 * Math.PI * k) / len);
+        const [a, b] = [i + k, i + k + len / 2];
+        const [xr, xi] = [re[b] * c - im[b] * s, re[b] * s + im[b] * c];
+        [re[b], im[b], re[a], im[a]] = [re[a] - xr, im[a] - xi, re[a] + xr, im[a] + xi];
+      }
+    }
+  }
+  return re.subarray(0, n / 2).map((v, i) => v * v + im[i] * im[i]);
+};
+/**
+ * 片尾的雨声。
+ *   level   淡出之前的平均电平
+ *   tone    短时谱里最突出的一根谱线比邻近半个倍频程的中位数高多少（取 95 分位）。纯噪声约 11 dB，带音高的水滴会冲到 20 dB 上下
+ *   end     最后 20 毫秒的电平
+ */
+const rainCheck = (file) => {
+  const N = 2048;
+  const x = pcm(file, mix.music.fadeTo + 0.02, mix.rain.fadeFrom);
+  const bins = [];
+  for (let i = 0; i + N <= x.length; i += 256) bins.push(spectrum(x, i, N));
+  const peaks = [];
+  for (let i = 1; i + 1 < bins.length; i++) {
+    const p = bins[i].map((v, k) => v + bins[i - 1][k] + bins[i + 1][k]);
+    let best = 0;
+    for (let k = Math.ceil((250 * N) / 48000); k < (6000 * N) / 48000; k++) {
+      const near = p.slice(Math.floor(k / 1.42), Math.ceil(k * 1.42)).sort();
+      best = Math.max(best, 10 * Math.log10(p[k] / near[near.length >> 1]));
+    }
+    peaks.push(best);
+  }
+  peaks.sort((a, b) => a - b);
+  return {level: dbfs(x), tone: peaks[Math.floor(peaks.length * 0.95)], end: dbfs(pcm(file, mix.rain.to - 0.02, mix.rain.to))};
 };
 
 /** 解码成 192×108 灰度序列：胶片颗粒被平均掉，剩下的差异都是真实的画面变化 */
@@ -123,6 +172,7 @@ export const verify = async (file, want = {}) => {
     step: rows[k].mean - rows[k - 1].mean,
   } : null;
   const tail = a && rows.length === 450 ? musicLeak(file) : null;
+  const rain = tail && rainCheck(file);
 
   const dur = Number(info.format.duration);
   const checks = [
@@ -136,7 +186,11 @@ export const verify = async (file, want = {}) => {
     ['重复帧', dup.length ? dup.join(',') : '0', !dup.length],
     ['闪帧', flash.length ? flash.join(',') : '0', !flash.length],
     ...(seam ? [[`第 ${k} 帧衔接`, `帧间差是前后帧的 ${seam.ratio.toFixed(2)} 倍，亮度变化 ${seam.step.toFixed(1)}/255`, seam.ratio < 1.25 && Math.abs(seam.step) < 5]] : []),
-    ...(tail ? [['片尾净音', `${mix.music.fadeTo}s 之后音乐残留 ${tail.song.toFixed(0)} dBFS（原曲此处 ${tail.raw.toFixed(0)}），环境音 ${tail.all.toFixed(0)} dBFS`, tail.song < -60 && tail.all > -50 && tail.all < -24]] : []),
+    ...(tail ? [
+      ['片尾净音', `${mix.music.fadeTo}s 之后音乐残留 ${tail.song.toFixed(0)} dBFS（原曲此处 ${tail.raw.toFixed(0)}）`, tail.song < -60],
+      ['雨声', `${rain.level.toFixed(1)} dBFS，谱线突出度 ${rain.tone.toFixed(1)} dB（纯噪声约 11，有音高会超过 16）`, rain.level > -46 && rain.level < -33 && rain.tone < 14],
+      ['收尾', `最后 20 毫秒 ${rain.end.toFixed(0)} dBFS`, rain.end < -72],
+    ] : []),
   ];
   const moving = rows.slice(1).map((r) => r.diff).sort((x, y) => x - y);
   console.log(`\n自检 ${rel(path.resolve(file))}  码率 ${(Number(info.format.bit_rate) / 1e6).toFixed(1)} Mbps  帧间差 最小 ${moving[0].toFixed(3)} / 中位 ${moving[moving.length >> 1].toFixed(2)}`);
