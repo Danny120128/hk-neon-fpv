@@ -36,10 +36,11 @@ const KEYS: ReadonlyArray<readonly [number, V3]> = [
   [T.harbour, [6.0, 15.0, -322.0]],
   [10.3, [-4.0, 5.4, -364.0]],
   [T.clap13, [-11.0, 3.7, -406.0]],
-  [11.1, [-13.0, 4.3, -462.0]],
-  [T.kick14, [-8.0, 7.2, -534.0]],
-  [T.clap15, [-5.0, 8.6, -564.0]],
-  [12.3, [-1.0, 10.6, -596.0]],
+  // 倒飞出港：在航道灯标之间压一个 S 弯
+  [11.1, [-16.0, 4.3, -462.0]],
+  [T.kick14, [3.5, 6.4, -534.0]],
+  [T.clap15, [6.5, 7.6, -564.0]],
+  [12.3, [-0.5, 10.0, -596.0]],
   [T.finale, [2.0, 12.2, -614.0]],
   [13.1, [3.0, 14.0, -628.0]],
   [13.8, [3.5, 15.0, -636.0]],
@@ -140,8 +141,9 @@ const FOV: ReadonlyArray<readonly [number, number]> = [
   [T.kick10, 88],
   [T.harbour, 84],
   [T.clap13, 88],
-  [T.clap13 + 0.5, 82],
-  [T.kick14, 70],
+  // 先保持广角，让城市真的退远；最后一拍前再推近蓄力
+  [T.clap13 + 0.5, 84],
+  [T.clap15, 80],
   [T.finale - 0.05, 62],
   [T.finale + 0.25, 66],
   [T.release, 46],
@@ -195,6 +197,19 @@ const bank = (t: number): number => {
   return clamp((sum / w) * 0.74, -0.84, 0.84);
 };
 
+/** 回望段的压弯：机头朝后，侧倾方向取决于横向加速度落在画面左侧还是右侧 */
+const sway = (t: number): number => {
+  let a = 0;
+  let w = 0;
+  for (let k = -3; k <= 3; k++) {
+    const tk = t + k * 0.035;
+    const g = Math.exp(-0.5 * (k / 1.8) ** 2);
+    a += ((positionAt(tk + 0.03)[0] - 2 * positionAt(tk)[0] + positionAt(tk - 0.03)[0]) / 0.0009) * g;
+    w += g;
+  }
+  return clamp(a / w / 760, -0.3, 0.3);
+};
+
 /** 平滑的确定性手持抖动（几组不可约频率的正弦） */
 const shake = (t: number, s: number): number =>
   Math.sin(t * 37.7 + s * 2.1) * 0.5 + Math.sin(t * 61.3 + s * 4.7) * 0.3 + Math.sin(t * 89.9 + s * 1.3) * 0.2;
@@ -210,7 +225,7 @@ export const cameraAt = (t: number): CameraState => {
   const lb = lookBack(t);
   // 回望甩头时顺势压坡度，中段最深，到位时回平
   const whip = Math.sin(clamp(lb) * Math.PI) * 0.62;
-  const roll = bank(t) * (1 - lb) - whip;
+  const roll = bank(t) * (1 - lb) - whip + sway(t) * smooth(0.6, 1, lb) * (1 - smooth(T.finale - 0.3, T.finale, t));
 
   const k = kick(t, 0.13);
   const c = clap(t, 0.09);

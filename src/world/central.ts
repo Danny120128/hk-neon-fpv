@@ -2,7 +2,8 @@ import {V3, add, mix, norm, sub} from './math';
 import {Frame, Geo, MAT, Mat, SKIP, WORLD, hex, local} from './mesh';
 import {Rng} from './rng';
 import {NEON, SIGN_STYLE, World} from './world';
-import {T} from '../film/timeline';
+import {positionAt} from '../film/path';
+import {T, beatTime} from '../film/timeline';
 
 /**
  * 中环 → 维港。整体按真实尺寸约 0.58 倍缩放，保持天际线比例但让穿越机的速度感更强。
@@ -341,7 +342,7 @@ export const starFerry = (w: World, key: string): void => {
     const r: [number, number][] = [[hw * 0.55, -0.4], [hw * 0.92, 0.5], [hw, 1.5 + sheer], [hw * 0.98, 1.75 + sheer]];
     secs.push([...r.map(([x, y]) => [x, y, z] as V3), ...r.slice().reverse().map(([x, y]) => [-x, y, z] as V3)]);
   }
-  w.g.loft(secs, (i, k) => (k === 2 || k === 4 ? white : k === 3 ? deck : hull));
+  w.g.loft(secs, (_, k) => (k === 2 || k === 4 ? white : k === 3 ? deck : hull));
   // 两层客舱
   for (const [y0, h, len, inset, lit] of [[1.9, 2.1, 23.5, 0.35, 1.25], [4.1, 2.0, 20.5, 0.55, 1.4]] as number[][]) {
     const hw = 3.75 - inset;
@@ -510,7 +511,6 @@ export const buildCentral = (w: World): void => {
 
   // 街区网格填充：岸线一排矮、往里渐高，靠近中环更密
   const rows = [-316, -288, -260, -232, -204, -176, -148];
-  let k = 0;
   for (const z of rows) {
     for (let x = -560; x <= 560; x += rng.range(21, 31)) {
       const sx = rng.range(14, 23);
@@ -523,7 +523,6 @@ export const buildCentral = (w: World): void => {
       const h = Math.max(30, env * rng.range(0.62, 1.32) * (z < -310 ? 0.62 : 1));
       w.chunk(`c:${Math.floor(cx / 140)}`);
       generic(w, rng, cx, cz, sx, sz, h, Math.abs(cx) < 260);
-      k++;
     }
   }
   // 半山住宅：沿山势爬升的铅笔楼
@@ -538,6 +537,7 @@ export const buildCentral = (w: World): void => {
   }
   peak(w);
   kowloon(w);
+  fairway(w);
 
   // —— 楼体巨幕（LED 点阵字，沿用同一张字形 SDF） ——
   w.chunk('c:led');
@@ -563,7 +563,44 @@ export const buildCentral = (w: World): void => {
     for (const s of [-1, 1]) line(w.g, [x + s * (sx / 2 + 0.8), 5.8, z - 11], [x + s * (sx / 2 + 0.8), 5.8, z + 11], 0.1, edge([1, 0.74, 0.4], 6, 0));
     line(w.g, [x - sx / 2 - 0.8, 5.8, z - 11], [x + sx / 2 + 0.8, 5.8, z - 11], 0.1, edge([1, 0.74, 0.4], 6, 0));
   }
-  void k;
+};
+
+/**
+ * 航道灯标：倒飞出港时，每半拍从一对红绿灯标之间掠过，灯随底鼓闪。
+ * 坐标直接取航线在那一拍的位置，改航线、换音乐都会自动对齐。
+ */
+const fairway = (w: World): void => {
+  w.chunk('c:fairway');
+  const steel: Mat = {id: MAT.METAL, c: hex(0x7c868c), seed: 4};
+  const H = 11.5;
+  const mark = (x: number, z: number, inner: number, col: V3, paint: number): void => {
+    const body: Mat = {id: MAT.PAINT, c: hex(paint), seed: 6};
+    w.g.cyl([x, -1.2, z], [x, 2.3, z], 1.15, 12, body);
+    w.g.box(WORLD, x, 2.4, z, 3.1, 0.22, 3.1, steel);
+    const leg = (i: number, j: number, y: number): V3 => {
+      const r = mix(1.15, 0.42, (y - 2.5) / (H - 3.3));
+      return [x + i * r, y, z + j * r];
+    };
+    const C: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    C.forEach(([i, j], k) => {
+      const [i1, j1] = C[(k + 1) % 4];
+      w.g.cyl(leg(i, j, 2.5), leg(i, j, H - 0.8), 0.08, 5, steel);
+      // 灯管只装在靠航道的一侧：掠过时拖成一层透得出城市的光纱，而不是一堵色墙
+      if (i === inner) line(w.g, leg(i * 1.08, j * 1.08, 2.9), leg(i * 1.08, j * 1.08, H - 1), 0.065, edge(col, 6.5, 1));
+      for (let y = 3.6; y < H - 1; y += 2.1) w.g.cyl(leg(i, j, y), leg(i1, j1, y), 0.05, 4, steel);
+      for (let y = 3.6; y < H - 2.5; y += 2.1) w.g.cyl(leg(i, j, y), leg(i1, j1, y + 2.1), 0.035, 4, steel);
+    });
+    w.g.box(WORLD, x, H - 0.7, z, 1.3, 0.14, 1.3, steel);
+    w.g.box(WORLD, x, H - 0.25, z, 0.62, 0.72, 0.62, {id: MAT.LAMP, c: col, p0: 20});
+    w.g.cyl([x, H + 0.1, z], [x, H + 1.1, z], 0.05, 5, steel);
+    w.collide([x - 1.6, 0, z - 1.6], [x + 1.6, H + 1, z + 1.6], 'beacon');
+  };
+  for (let b = 13.5; b < 16; b += 0.5) {
+    const [x, , z] = positionAt(beatTime(b));
+    // 镜头朝后，物体要落到机身后几米才进画，所以往岸边让一点，正好在拍点入画
+    mark(x + 10.5, z + 6.5, -1, [1, 0.06, 0.16], 0xa3141c);
+    mark(x - 10.5, z + 6.5, 1, [0.05, 1, 0.48], 0x0f7a45);
+  }
 };
 
 /** 停在航道边的邮轮：满船舷窗与从船头拉到船尾的彩灯，机头甩过海面时提供一整排光源 */

@@ -1,11 +1,11 @@
 import {T} from '../film/timeline';
 import {
-  Building, awning, building, crateStack, facadeFrame, marketLamp, pedestrian, pipeRun, roomLinear, shopFront, shutter, tubeLamp,
+  Building, awning, building, crateStack, facadeFrame, marketLamp, pedestrian, roomLinear, shopFront, shutter, tubeLamp,
 } from './facade';
-import {V3, add, mad} from './math';
-import {Frame, MAT, Mat, SKIP, WORLD, catenary, hex, local} from './mesh';
+import {V3, add} from './math';
+import {MAT, Mat, SKIP, WORLD, catenary, hex, local} from './mesh';
 import {Rng, hash} from './rng';
-import {COPY, Copy, NEON, SIGN_STYLE, World, horizontalItems, specFromCopy, verticalItems} from './world';
+import {COPY, Copy, NEON, SIGN_STYLE, World, specFromCopy, verticalItems} from './world';
 
 /** 巷宽 / 街宽等平面尺寸，着色器里的地面标线也用同一组数 */
 export const ALLEY = {x0: 0, x1: 98, half: 2.7};
@@ -462,4 +462,3 @@ export const buildCity = (w: World): void => {
 };
 
 // 避免未使用告警：这些工具函数供后续微调场景时直接调用
-export const _tools = {horizontalItems, pipeRun, mad, facadeFrame: (o: V3, n: V3): Frame => facadeFrame(o, n)};

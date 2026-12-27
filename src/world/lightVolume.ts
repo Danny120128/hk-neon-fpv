@@ -16,8 +16,7 @@ interface Region {
   n: [number, number, number];
   ox: number;
 }
-const ALLEY_VOX = 0.6;
-const STREET_VOX = 1.0;
+/** 体素边长：巷内 0.6 m，街上 1 m */
 export const REGIONS: {alley: Region; street: Region} = {
   alley: {min: [-1.2, 0, -3], size: [98.4, 16.2, 6], axis: [2, 1, 0], n: [10, 27, 164], ox: 0},
   street: {min: [-19.5, 0, -118], size: [20, 27, 140], axis: [0, 1, 2], n: [20, 27, 140], ox: 10},
@@ -33,7 +32,6 @@ const voxelCenter = (r: Region, i: number, j: number, k: number): V3 => {
   }
   return p;
 };
-const inside = (r: Region, p: V3): boolean => p.every((v, a) => v >= r.min[a] && v <= r.min[a] + r.size[a]);
 const regionOf = (p: V3): Region => (p[0] > -0.4 && Math.abs(p[2]) < 3.2 ? REGIONS.alley : REGIONS.street);
 
 const blocked = (a: V3, b: V3, boxes: Collider[]): boolean => {
@@ -202,4 +200,3 @@ export const volumeUniforms = () => {
     aN: alley.n, sN: street.n, sOx: street.ox,
   };
 };
-export const _voxel = {ALLEY_VOX, STREET_VOX, inside};
