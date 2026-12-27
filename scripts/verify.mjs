@@ -1,15 +1,51 @@
 #!/usr/bin/env node
 /**
- * 成片自检：规格、黑帧、静止/重复帧、闪帧、音轨。
+ * 成片自检：规格、黑帧、静止/重复帧、闪帧、音轨、维港收成明信片那一帧的衔接、片尾人声有没有漏出来。
  *   node scripts/verify.mjs out/hk-neon-fpv-1080p.mp4
  */
 import {execFileSync, spawn} from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {ROOT, ffmpeg, ffprobe, rel} from './lib/env.mjs';
 
 const W = 192;
 const H = 108;
+const load = (p) => JSON.parse(fs.readFileSync(path.join(ROOT, p), 'utf8'));
+const mix = load('src/data/mix.json');
+const SEAM = load('src/data/beats.json').lowEndReleaseFrame;
+
+/** 单声道 48 kHz 浮点波形的一段 */
+const pcm = (file, from, to) => {
+  const b = execFileSync(ffmpeg(), ['-v', 'error', '-i', file, '-map', '0:a:0', '-af', `aresample=48000,atrim=${from}:${to}`, '-ac', '1', '-f', 'f32le', '-'], {maxBuffer: 1 << 26});
+  return new Float32Array(b.buffer, b.byteOffset, b.length >> 2);
+};
+const dbfs = (x) => 20 * Math.log10(Math.max(1e-7, Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length)));
+/**
+ * 音乐归零之后，成片里应该只剩雨声：把已知的雨声轨按最小二乘对齐减掉，剩下的就是漏出来的音乐或人声。
+ */
+const residue = (file) => {
+  const from = mix.music.fadeTo + 0.05;
+  const film = pcm(file, from, 14.9);
+  const rain = pcm(path.join(ROOT, 'public', mix.rain.file), from - mix.rain.from, 14.9 - mix.rain.from);
+  const n = Math.min(film.length, rain.length) - 4096;
+  let best = null;
+  for (let lag = -2400; lag <= 2400; lag++) {
+    let xy = 0;
+    for (let i = 2400; i < n - 2400; i += 7) xy += film[i] * rain[i + lag];
+    if (!best || xy > best.xy) best = {xy, lag};
+  }
+  let xy = 0;
+  let xx = 0;
+  for (let i = 2400; i < n - 2400; i++) {
+    xy += film[i] * rain[i + best.lag];
+    xx += rain[i + best.lag] ** 2;
+  }
+  const g = xy / xx;
+  const left = new Float32Array(n - 4800);
+  for (let i = 0; i < left.length; i++) left[i] = film[i + 2400] - g * rain[i + 2400 + best.lag];
+  return {db: dbfs(left), raw: dbfs(pcm(path.join(ROOT, 'public', mix.music.file), from, 14.9))};
+};
 
 /** 解码成 192×108 灰度序列：胶片颗粒被平均掉，剩下的差异都是真实的画面变化 */
 const decode = (file) => new Promise((resolve, reject) => {
@@ -78,6 +114,14 @@ export const verify = async (file, want = {}) => {
     if (md5[i] === md5[i - 1] || rows[i].diff < 0.25 * near[near.length >> 1]) dup.push(i);
   }
 
+  // 维港最后一帧 → 明信片第一帧：帧间差和亮度都不许比前后几帧突出
+  const k = SEAM;
+  const seam = rows.length === 450 ? {
+    ratio: rows[k].diff / Math.max(rows[k - 2].diff, rows[k - 1].diff, rows[k + 1].diff, rows[k + 2].diff),
+    step: rows[k].mean - rows[k - 1].mean,
+  } : null;
+  const tail = a && rows.length === 450 ? residue(file) : null;
+
   const dur = Number(info.format.duration);
   const checks = [
     ['分辨率', `${v.width}×${v.height}`, !want.width || (v.width === want.width && v.height === want.height)],
@@ -89,6 +133,8 @@ export const verify = async (file, want = {}) => {
     ['静止帧', still.length ? still.join(',') : '0', !still.length],
     ['重复帧', dup.length ? dup.join(',') : '0', !dup.length],
     ['闪帧', flash.length ? flash.join(',') : '0', !flash.length],
+    ...(seam ? [[`第 ${k} 帧衔接`, `帧间差是前后帧的 ${seam.ratio.toFixed(2)} 倍，亮度变化 ${seam.step.toFixed(1)}/255`, seam.ratio < 1.25 && Math.abs(seam.step) < 5]] : []),
+    ...(tail ? [['片尾净音', `${mix.music.fadeTo}s 之后除雨声外残留 ${tail.db.toFixed(1)} dBFS（未淡出时 ${tail.raw.toFixed(1)}）`, tail.db < -55]] : []),
   ];
   const moving = rows.slice(1).map((r) => r.diff).sort((x, y) => x - y);
   console.log(`\n自检 ${rel(path.resolve(file))}  码率 ${(Number(info.format.bit_rate) / 1e6).toFixed(1)} Mbps  帧间差 最小 ${moving[0].toFixed(3)} / 中位 ${moving[moving.length >> 1].toFixed(2)}`);

@@ -479,6 +479,6 @@ void main() {
       }
     }
   }
-  oC = vec4((hdr * cover + scat * (1.0 - cover) * 0.35) * (1.0 - smoke) + rim + ink.rgb, cover);
-  oS = vec4(sk * (1.0 - cover) * (1.0 - ink.a) * (1.0 - smoke) * uPaper, 1.0);
+  oC = vec4(max((hdr * cover + scat * (1.0 - cover) * 0.35) * (1.0 - smoke) + rim + ink.rgb, 0.0), cover);
+  oS = vec4(max(sk, 0.0) * (1.0 - cover) * max(1.0 - ink.a, 0.0) * (1.0 - smoke) * uPaper, 1.0);
 }`;

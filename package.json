@@ -12,6 +12,7 @@
     "verify": "node scripts/verify.mjs",
     "gpu-probe": "node scripts/render.mjs probe",
     "check:path": "tsx scripts/check-path.ts",
+    "check:sync": "tsx scripts/check-sync.ts",
     "typecheck": "tsc --noEmit",
     "audio": "node scripts/prepare-audio.mjs",
     "beats": "node scripts/analyze-beats.mjs",

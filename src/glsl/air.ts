@@ -203,7 +203,7 @@ layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oS;
 void main() {
   clipDepth(vD);
-  float a = 1.0 - vS.y * vS.y;
+  float a = max(1.0 - vS.y * vS.y, 0.0);
   oC = vec4(vC * a, 0.0);
   oS = vec4(0.0);
 }`;

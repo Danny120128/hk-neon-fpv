@@ -116,17 +116,21 @@ const ifc = (w: World, x: number, z: number): void => {
   const tiers: [number, number, number][] = [[0, 0.40, 30], [0.40, 0.66, 28], [0.66, 0.84, 25.4], [0.84, 0.95, 22]];
   for (const [a, b, s] of tiers) block(w, x, z, s, s, a * H, (b - a) * H, tower(TOWER.FINS, hex(0xc4d2de), 51, H));
   const y0 = 0.95 * H;
-  // 冠冕：四面向内弯的翼片，底部打亮
+  // 冠冕：四面向内弯的翼片，灯藏在根部往上洗，越往尖越暗；中间的机房压黑，翼片之间才看得见缝
+  block(w, x, z, 16.5, 16.5, y0, 9.5, tower(TOWER.PLAIN, hex(0x1c2228), 9, H + 60), null);
   for (let i = 0; i < 4; i++) {
     const n: V3 = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]][i] as V3;
     const f: Frame = {o: [x, y0, z], u: [n[2], 0, -n[0]], v: [0, 1, 0], w: n};
     for (let k = -4; k <= 4; k++) {
       const u = k * 2.35;
       const h = 13.5 * (1 - 0.05 * k * k * 0.55);
-      const m = edge([1, 0.96, 0.88], 3.6, 1, k);
-      w.g.tube([local(f, u, -3, 11.0), local(f, u, h * 0.55, 11.2), local(f, u * 0.93, h, 9.6)], 0.42, 4, m);
+      const at = (v: number): V3 => local(f, u * mix(1, 0.93, Math.max(0, v - 0.55) / 0.45), v * h, v < 0.55 ? 11.0 + 0.36 * v : mix(11.2, 9.6, (v - 0.55) / 0.45));
+      const stops = [-0.22, 0.12, 0.42, 0.72, 1];
+      for (let j = 0; j + 1 < stops.length; j++) {
+        w.g.tube([at(stops[j]), at(stops[j + 1])], 0.30 - 0.03 * j, 4, edge([1, 0.93, 0.82], [2.3, 1.75, 1.15, 0.7][j], 1, k));
+      }
     }
-    w.g.box(f, 0, 0.6, 10.6, 21, 1.4, 0.5, edge([1, 0.95, 0.85], 2.2, 0));
+    w.g.box(f, 0, 0.6, 10.6, 21, 0.7, 0.5, edge([1, 0.92, 0.8], 1.3, 0));
   }
 };
 
@@ -596,9 +600,9 @@ const fairway = (w: World): void => {
   const steel: Mat = {id: MAT.METAL, c: hex(0x4a5258), seed: 4};
   const bulb = ([x, y, z]: V3, s: number, c: V3, p0: number): void => w.g.box(WORLD, x, y, z, s, s, s, {id: MAT.LAMP, c, p0});
   const post = (x: number, z: number, H: number, inner: number, col: V3): void => {
-    // 海面上没有光场：浮筒本体压到几乎全黑，只在顶沿和水线各留一圈灯
-    w.g.cyl([x, -1.2, z], [x, 1.5, z], 0.85, 12, {id: MAT.LAMP, c: mix3(col, [0.6, 0.6, 0.7], 0.35), p0: 0.035, p1: 1}, true);
-    for (const [y, r] of [[1.42, 0.05], [0.35, 0.035]]) w.g.cyl([x, y, z], [x, y + r * 2, z], 0.88, 12, {id: MAT.LAMP, c: col, p0: 1.5, p1: 1});
+    // 海面上没有光场：浮筒本体压到几乎全黑，只在顶沿留一圈细灯
+    w.g.cyl([x, -1.2, z], [x, 1.5, z], 0.85, 12, {id: MAT.LAMP, c: mix3(col, [0.6, 0.6, 0.7], 0.55), p0: 0.022, p1: 1}, true);
+    w.g.cyl([x, 1.44, z], [x, 1.49, z], 0.87, 12, {id: MAT.LAMP, c: col, p0: 0.85, p1: 1});
     const leg = (i: number, j: number, y: number): V3 => {
       const r = mix(0.42, 0.13, (y - 1.5) / (H - 1.5));
       return [x + i * r, y, z + j * r];

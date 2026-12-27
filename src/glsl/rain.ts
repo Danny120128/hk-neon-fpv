@@ -75,7 +75,7 @@ layout(location = 1) out vec4 oS;
 void main() {
   float z = texelFetch(tG, ivec2(gl_FragCoord.xy), 0).z;
   if (vD > z) discard;
-  float a = 1.0 - vS.y * vS.y;
+  float a = max(1.0 - vS.y * vS.y, 0.0);
   oC = vec4(vCol * a * vK.x, 0.0);
   // 笔触两端收尖
   float taper = smoothstep(1.0, 0.45, abs(vS.x));
@@ -148,7 +148,7 @@ layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oS;
 void main() {
   if (vD > texelFetch(tG, ivec2(gl_FragCoord.xy), 0).z) discard;
-  float a = (1.0 - vS.y * vS.y) * smoothstep(1.0, 0.3, abs(vS.x));
+  float a = max(1.0 - vS.y * vS.y, 0.0) * smoothstep(1.0, 0.3, abs(vS.x));
   oC = vec4(mix(vCol, vec3(max(vCol.r, max(vCol.g, vCol.b))), a * a * 0.12) * a * 1.35, 0.0);
   oS = vec4(0.0);
 }`;

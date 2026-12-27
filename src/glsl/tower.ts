@@ -260,7 +260,13 @@ void main() {
     vec2 cs = vec2(1.6, 3.0);
     vec2 f = fract(uv / cs) - 0.5;
     float w = smoothstep(0.02, -0.02, max(abs(f.x) - 0.32, abs(f.y + 0.02) - 0.34));
-    c = mix(vCol * (amb * 2.4 + vec3(0.10, 0.065, 0.035)), vec3(1.0, 0.70, 0.36) * (0.55 + 0.5 * smoothstep(-0.4, 0.4, f.y)), w * sat(pw));
+    vec3 lc = vec3(1.0, 0.70, 0.36);
+    if (Ht > 50.0) {
+      // 邮轮：一间一间的舱房，有人熄了灯，有人还亮着
+      vec3 r = h32(floor(uv / cs) + seed * 3.0);
+      lc = (r.z < 0.80 ? vec3(1.0, 0.66, 0.34) : vec3(0.78, 0.89, 1.0)) * (r.x < 0.36 ? 0.06 : 0.28 + 1.0 * r.y * r.y);
+    }
+    c = mix(vCol * (amb * 2.4 + vec3(0.10, 0.065, 0.035)), lc * (0.55 + 0.5 * smoothstep(-0.4, 0.4, f.y)), w * sat(pw));
   } else if (st == 9) {
     c = vCol * amb * 1.7 * (0.6 + 0.6 * fbm2(uv * 0.3 + seed)) + cityRefl(R, vP) * F * 0.9;
   } else if (st == 13) {

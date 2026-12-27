@@ -165,7 +165,7 @@ layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oS;
 void main() {
   if (vD > texelFetch(tG, ivec2(gl_FragCoord.xy), 0).z) discard;
-  float a = (1.0 - vS.y * vS.y) * smoothstep(1.0, 0.25, abs(vS.x));
+  float a = max(1.0 - vS.y * vS.y, 0.0) * smoothstep(1.0, 0.25, abs(vS.x));
   oC = vec4(vCol * a * 1.4, 0.0);
   oS = vec4(0.0);
 }`;
