@@ -367,16 +367,16 @@ export class Film {
     r.render(this.city.ground, this.cam);
 
     // —— 3. 合成 ——
-    u.tC.value = rig.g.textures[0];
-    u.tG.value = rig.g.textures[1];
-    this.pComp.render(r, rig.comp);
-
-    // —— 4. 雨丝与飞溅 ——
     const t0 = clock(ts - dt / 2);
     const t1 = clock(ts + dt / 2);
     viewProj(this.vpSub[0], view(t0), aspect, near, far, jx, jy);
     viewProj(this.vpSub[1], view(t1), aspect, near, far, jx, jy);
     u.uT.value.set(t0, t1, t);
+    u.tC.value = rig.g.textures[0];
+    u.tG.value = rig.g.textures[1];
+    this.pComp.render(r, rig.comp);
+
+    // —— 4. 雨丝与飞溅 ——
     if (t < T.drop + 1.6) {
       // 素描段的雨丝按整次曝光画一笔（见 rain.ts）
       const f0 = clock((frame - SHUTTER / 2) / FPS);

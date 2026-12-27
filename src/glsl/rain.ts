@@ -46,7 +46,7 @@ void main() {
   vec2 t = L > 1e-3 ? d / L : vec2(0.0, 1.0);
   float dist = distance(pm, uEye);
   float r = 0.0016 / (dist * uPix);
-  float w = max(r, 0.75);
+  float w = max(r, 0.75 * max(uRes.y / 1080.0, 0.67)); // 4K 下按比例加粗，观感一致
   vec2 n = vec2(-t.y, t.x);
   vec2 s = mix(sa, sb, position.x) + t * (position.x * 2.0 - 1.0) * w + n * position.y * w;
   float z = mix(a.w, b.w, position.x);
@@ -58,7 +58,7 @@ void main() {
   float roof = 1.0;
   vec3 f = fluence(pm) * 1.5 + uAmb * 6.0;
   vCol = f * e * fade * uRainGain * roof * (0.5 + aSeed.w);
-  float chalk = min(r / w * 2.4, 1.0) * fade * (0.25 + 0.75 * aSeed.w);
+  float chalk = min(r / w * 3.6, 1.0) * fade * (0.25 + 0.75 * aSeed.w);
   vK = ck + 2.0 * floor(chalk * 200.0);
 }`;
 
@@ -81,7 +81,7 @@ void main() {
   oC = vec4(vCol * a * min(cover, 1.0), 0.0);
   // 笔触两端收尖
   float taper = smoothstep(1.0, 0.45, abs(vS.x));
-  oS = vec4(vec3(0.80, 0.86, 0.95) * a * e * taper * 0.42 * (1.0 - min(cover, 1.0)), 0.0);
+  oS = vec4(vec3(0.80, 0.86, 0.95) * a * e * taper * 0.62 * (1.0 - min(cover, 1.0)), 0.0);
 }`;
 
 /** 颜料落地炸起的水冠与飞溅：确定性弹道，自发光 */

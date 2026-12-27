@@ -39,6 +39,8 @@ uniform sampler2D tC;
 uniform sampler2D tG;
 uniform mat4 uInvVP;
 uniform mat4 uVP;
+uniform mat4 uVP0;        // 本子帧时间片起、止时刻的相机
+uniform mat4 uVP1;
 uniform vec2 uRes;
 uniform float uPix;
 uniform float uPxScale;   // 输出高度 / 1080，保证 4K 与 1080p 笔触一致
@@ -62,6 +64,34 @@ layout(location = 1) out vec4 oS;
 vec3 rayAt(vec2 uv) {
   vec4 p = uInvVP * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
   return normalize(p.xyz / p.w - uEye);
+}
+
+/**
+ * 时间片内的逐像素抖动。N 个子帧各占快门的 1/N，画面快速移动时相邻子帧之间会留下空隙，
+ * 细线和霓虹管就成了一排复制品。这里让每个像素在自己的时间片里再取一个随机时刻 j：
+ * 屏幕速度 = 旋转项 + 平移项 / 深度，沿这条线由近到远找到那一刻真正可见的表面。
+ * 位移永远不超过一个子帧间距，累积后光轨是连续的。
+ */
+vec2 snap(vec2 q) { return (floor(clamp(q, vec2(0.0), vec2(0.99999)) * uRes) + 0.5) / uRes; }
+vec2 slice(vec2 uv, float j, out vec2 v) {
+  vec3 d = rayAt(uv);
+  vec4 a = uVP0 * vec4(d, 0.0), b = uVP1 * vec4(d, 0.0);
+  vec2 vR = (b.xy / b.w - a.xy / a.w) * 0.5;
+  vec3 Q = uEye + d * 4.0;
+  a = uVP0 * vec4(Q, 1.0);
+  b = uVP1 * vec4(Q, 1.0);
+  vec2 vT = ((b.xy / b.w - a.xy / a.w) * 0.5 - vR) * 4.0;
+  float z = textureLod(tG, uv, 0.0).z;
+  v = vR + vT / z;
+  if (length((abs(vR) + abs(vT) * 1.25) * uRes) < 0.6) return uv;
+  for (int k = 0; k < 7; k++) {
+    float w = 1.25 * (1.0 - float(k) / 7.0);
+    w *= w;
+    z = textureLod(tG, snap(uv - (vR + vT * w) * j), 0.0).z;
+    if (1.0 / z >= w * 0.92) break;
+  }
+  v = vR + vT / z;
+  return snap(uv - v * j);
 }
 
 // ───────── 素描 ─────────
@@ -117,7 +147,7 @@ vec3 paperColor(vec2 px, float shade) {
 }
 
 vec3 sketch(vec2 uv, vec4 c, vec4 g, vec3 P, vec3 N, float dist, bool isSky, out float chalk) {
-  vec2 px = uv * uRes / uPxScale;          // 以 1080p 像素为单位的画纸坐标
+  vec2 px = vUv * uRes / uPxScale;          // 以 1080p 像素为单位的画纸坐标
   float px1 = dist * uPix * uPxScale;      // 1080p 像素对应的世界尺寸
   float air = 1.0 - exp(-max(dist - 5.0, 0.0) * 0.021);
   float grain = textureLod(uNoise, px / 256.0 * 1.35, 0.0).a;
@@ -170,14 +200,28 @@ vec3 sketch(vec2 uv, vec4 c, vec4 g, vec3 P, vec3 N, float dist, bool isSky, out
   // 白粉笔/白墨提亮：灯、店铺内景、雨痕高光
   chalk = lit * (1.0 - air * 0.4) * rHatch * (0.55 + 0.6 * grain);
   col = mix(col, vec3(0.93, 0.955, 0.985), sat(chalk));
-  // 未起稿区域露出纸面的淡铅笔透视线
-  return col;
+  // 反差曲线：以中灰为轴，把墨压到底、把留白推到顶（保持冷调色相）
+  return min(col * pow(max(lum(col), 1.0e-3) / 0.27, 0.42), vec3(1.12));
 }
 
 void main() {
-  vec2 uv = vUv;
+  vec2 vel;
+  float jit = ign(gl_FragCoord.xy, 31.0);
+  vec2 uv = slice(vUv, jit - 0.5, vel);
   vec4 c = textureLod(tC, uv, 0.0);
   vec4 g = textureLod(tG, uv, 0.0);
+  // 同一表面上再补三个时刻，霓虹面板的拖影更细腻
+  if (length(vel * uRes) > 1.0) {
+    float n = 1.0;
+    for (int k = 1; k < 4; k++) {
+      vec2 q = snap(vUv - vel * (fract(jit + float(k) * 0.25) - 0.5));
+      if (abs(textureLod(tG, q, 0.0).z - g.z) < g.z * 0.05) {
+        c += textureLod(tC, q, 0.0);
+        n += 1.0;
+      }
+    }
+    c /= n;
+  }
   vec3 dir = rayAt(uv);
   bool isSky = g.z > 9.0e3;
   float dist = isSky ? 9.0e3 : g.z;
