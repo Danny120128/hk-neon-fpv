@@ -7,7 +7,8 @@ import {T} from './timeline';
  */
 export const WAVE_ORIGIN: V3 = [45.6, 0.02, 0.05];
 
-const burst = (x: number): number => 10.8 * (1 - Math.exp(-x / 0.15)) + 5.4 * x;
+// 第一项是落地瞬间的溅射：重拍那一帧里圈就已经张开，不会慢半拍
+const burst = (x: number): number => 1.6 * (1 - Math.exp(-x / 0.006)) + 9.2 * (1 - Math.exp(-x / 0.15)) + 5.4 * x;
 export const waveRadius = (t: number): number => {
   const x = t - T.drop;
   if (x < 0) return -1;

@@ -53,6 +53,7 @@ uniform vec3 uFogCol;
 uniform vec4 uFogB;       // 贴地雾颜色 + 厚度（米）
 uniform float uFogK;      // 贴地雾浓度
 uniform float uShell;     // 波前能量
+uniform float uHit;       // 颜料落地瞬间的冲击光
 uniform vec4 uShellP[12]; // 焰火位置 + 起爆时刻
 uniform vec4 uShellC[12]; // 焰火颜色 + 半径
 uniform float uFire;      // >0 时计算焰火照亮的烟雾
@@ -346,6 +347,12 @@ void main() {
       float halo = 0.55 / (1.0 + pow(b / 0.35, 2.0)) * step(0.0, dot(q, dir));
       sk = mix(sk, sk * vec3(1.35, 0.32, 0.36) + vec3(0.12, 0.0, 0.01), sat(0.95 * exp(-r * 0.62) + halo * 0.35));
     }
+    if (uHit > 0.0) {
+      // 落地的一瞬，冲击光先于颜料扫过整张画纸；圈外仍是黑白
+      vec3 o = uWave.xyz + vec3(0.0, 0.7, 0.0) - P;
+      float lit = uHit * (0.45 + 0.55 * max(dot(N, normalize(o)), 0.0)) * (0.55 + 16.0 / (10.0 + dot(o, o)));
+      sk = min(pow(max(sk, vec3(1.0e-3)), vec3(1.0 / (1.0 + 1.5 * lit))) * (1.0 + 0.6 * lit), vec3(1.12));
+    }
   }
 
   // ───────── 波前 ─────────
@@ -353,14 +360,14 @@ void main() {
   if (!full && !none) {
     float w = max(0.02, wd * uPix * 1.2);
     float grit = noise3(P * 14.0);
-    vec3 pigA = mix(vec3(1.0, 0.05, 0.42), vec3(0.02, 0.75, 1.0), smoothstep(0.35, 0.65, noise3(P * 0.7 + 4.0)));
+    vec3 pigA = mix(vec3(1.0, 0.03, 0.36), vec3(0.01, 0.62, 1.0), smoothstep(0.35, 0.65, noise3(P * 0.7 + 4.0)));
     pigA = mix(pigA, vec3(1.0, 0.45, 0.04), smoothstep(0.58, 0.78, noise3(P * 0.9 + 19.0)));
     // 白热亮边 + 向内衰减的颜料堆积 + 向外的细碎飞沫
     float e0 = exp(-abs(m) / (0.035 + w));
     float e1 = m > 0.0 ? exp(-m / 0.42) : exp(m / 0.10);
     float fl = smoothstep(0.80, 0.90, noise3(P * 6.5 + 2.0) * 0.72 + noise3(P * 17.0) * 0.36) * smoothstep(-2.6, -0.1, m) * step(m, 0.05);
-    rim += vec3(1.0, 0.95, 0.9) * e0 * 6.0 * (0.4 + 1.2 * grit);
-    rim += pigA * e1 * 3.4 * (0.35 + 1.1 * grit);
+    rim += mix(vec3(1.0, 0.95, 0.9), pigA * 1.6, 0.35) * e0 * 4.4 * (0.4 + 1.2 * grit);
+    rim += pigA * pigA * e1 * 3.0 * (0.35 + 1.1 * grit);
     rim += pigA * fl * 4.5;
     rim *= uShell;
     cover = max(cover, sat(fl * 0.95 * uShell + e0 * 0.9));

@@ -123,7 +123,8 @@ void main() {
   float L = length(d);
   vec2 t = L > 1e-3 ? d / L : vec2(0.0, 1.0);
   float dist = distance(pm, uEye);
-  float r = mix(0.010, 0.05, aSeed.w * aSeed.w * aSeed.w) / (dist * uPix);
+  // 贴着镜头飞过的颜料滴会变成一根粗管子：越近越细，直至隐去
+  float r = mix(0.010, 0.05, aSeed.w * aSeed.w * aSeed.w) / (dist * uPix) * smoothstep(0.4, 2.6, dist);
   float w = max(r, 0.9);
   vec2 n = vec2(-t.y, t.x);
   vec2 s = mix(sa, sb, position.x) + t * (position.x * 2.0 - 1.0) * w + n * position.y * w;

@@ -131,7 +131,7 @@ export class Film {
       uSMin: {value: v3(vu.sMin)}, uSSize: {value: v3(vu.sSize)}, uSN: {value: v3(vu.sN)}, uSOx: {value: vu.sOx},
       uVolDim: {value: new THREE.Vector3(VOL.w, VOL.h, VOL.d)},
       uAmb: {value: new THREE.Vector3()}, uLightGain: {value: 1}, uKick: {value: 0}, uBeat: {value: 0},
-      uWave: {value: new THREE.Vector4(...WAVE_ORIGIN, -1)}, uWaveSoft: {value: 0.05}, uImpact: {value: -1},
+      uWave: {value: new THREE.Vector4(...WAVE_ORIGIN, -1)}, uWaveSoft: {value: 0.05}, uImpact: {value: -1}, uHit: {value: 0},
       uAtlas: {value: null}, uSignTex: {value: null},
       uSky: {value: new THREE.Vector4(1, 1, 0, 0)},
       tC: {value: null}, tG: {value: null},
@@ -312,6 +312,7 @@ export class Film {
     u.uSub.value = i + (frame % 32) * 47;
     u.uWave.value.w = waveUniform(t);
     u.uImpact.value = t >= T.drop && t < T.drop + 1.6 ? t - T.drop : -1;
+    u.uHit.value = t >= T.drop && t < T.drop + 0.5 ? Math.exp(-(t - T.drop) / 0.075) : 0;
     const dr = dropletAt(t);
     if (dr) u.uDrop.value.set(WAVE_ORIGIN[0], dr.y, WAVE_ORIGIN[2], dr.r);
     else u.uDrop.value.w = 0;
@@ -446,7 +447,7 @@ export class Film {
     f.tStreak.value = ss;
     f.uFrame.value = frame;
     f.uExposure.value = keyed([[T.drop, 1.0], [T.clap1, 1.0], [T.street, 1.02], [T.central, 1.1], [T.harbour, 1.15]], t);
-    f.uFlash.value = 0.16 * downbeat(t, 0.12) + 0.1 * kick(t, 0.09) + 0.05 * clap(t, 0.06);
+    f.uFlash.value = 0.18 * downbeat(t, 0.12) + 0.14 * kick(t, 0.09) + 0.09 * clap(t, 0.07);
     // 炸开的头几帧靠圈内外的反差取胜，不靠过曝
     f.uExposure.value *= keyed([[T.drop - 0.01, 1], [T.drop, 0.72], [T.drop + 0.25, 0.82], [T.clap1, 1]], t);
     f.uBloom.value = mode === 'cafe' ? 0.045 : 0.052;
