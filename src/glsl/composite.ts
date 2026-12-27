@@ -1,7 +1,9 @@
+import {FIRE_RATE, SHELL_N} from './air';
 import {COMMON, VOLUME, WAVE} from './common';
 import {PUDDLE} from './ground';
 import {COMET} from './paint';
 import {SKY} from './sky';
+import {RIDGE_GLSL} from '../world/peak';
 
 export const FULLSCREEN_VERT = /* glsl */ `
 precision highp float;
@@ -57,14 +59,15 @@ uniform vec4 uFogB;       // 贴地雾颜色 + 厚度（米）
 uniform float uFogK;      // 贴地雾浓度
 uniform float uShell;     // 波前能量
 uniform float uHit;       // 颜料落地瞬间的冲击光
-uniform vec4 uShellP[12]; // 焰火位置 + 起爆时刻
-uniform vec4 uShellC[12]; // 焰火颜色 + 半径
+uniform vec4 uShellP[${SHELL_N}]; // 焰火位置 + 起爆时刻
+uniform vec4 uShellC[${SHELL_N}]; // 焰火颜色 + 半径
 uniform float uFire;      // >0 时计算焰火照亮的烟雾
 uniform float uPaper;     // 画纸亮度：城市点燃后人眼适应变暗
 in vec2 vUv;
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oS;
 
+${RIDGE_GLSL}
 vec3 rayAt(vec2 uv) {
   vec4 p = uInvVP * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
   return normalize(p.xyz / p.w - uEye);
@@ -297,7 +300,9 @@ void main() {
     float h0 = exp(-max(uEye.y, 0.0) * uFogA.z), h1f = exp(-max(P.y, 0.0) * uFogA.z);
     float od = uFogA.y * dist * 0.5 * (h0 + h1f);
     float a = 1.0 - exp(-od);
-    hdr = mix(hdr, uFogCol, a);
+    // 高处的霾映的是夜空，贴地才是城市的暖色
+    vec3 hc = uEye.z < -340.0 && P.z > -345.0 ? mix(uFogCol, vec3(0.020, 0.024, 0.050) * (1.0 + 0.5 * uSky.z), smoothstep(20.0, 190.0, P.y)) : uFogCol;
+    hdr = mix(hdr, hc, a);
     // 贴地一层更浓的雨雾，被街灯和霓虹从里面点亮
     if (uFogB.w > 0.0) {
       float dy = P.y - uEye.y, k = 1.0 / uFogB.w;
@@ -311,21 +316,47 @@ void main() {
     }
   }
 
-  // 焰火的光打在硝烟和低云上：每枚弹周围一团有质感的彩色光雾
-  if (uFire > 0.0) {
-    for (int i = 0; i < 12; i++) {
-      float x = uTime - uShellP[i].w;
-      if (x < 0.0) continue;
-      vec3 q = uShellP[i].xyz - uEye;
-      float along = dot(q, dir);
-      if (along < 0.0 || along > dist + 40.0) continue;
-      float R = uShellC[i].w * (0.55 + 0.75 * (1.0 - exp(-3.0 * x)));
-      vec3 c0 = q - dir * along;
-      float b2 = dot(c0, c0) / (R * R);
-      if (b2 > 6.0) continue;
-      float smoke = fbm2((c0.xy + uShellP[i].xy) * 0.028 + float(i) * 3.7 + vec2(x * 0.25, -x * 0.1));
-      float e = (0.10 + 0.62 * exp(-x * 5.0)) * exp(-b2 * 1.25) * (0.25 + 1.5 * smoke * smoke);
-      hdr += mix(uShellC[i].rgb, vec3(1.0, 0.75, 0.55), 0.30 + 0.4 * exp(-x * 6.0)) * e;
+  // 贴山薄雾：一层挂在山腰以上的云带，从海上看盖住山脊的一部分，山谷里最浓
+  if (uEye.z < -372.0 && dir.z > 0.08) {
+    float tp = (196.0 - uEye.z) / dir.z;
+    if (dist > tp) {
+      vec2 q = (uEye + dir * tp).xy;
+      float y = q.y / ridgeAt(q.x);
+      vec2 w = vec2(vnoise(q * 0.012 + 5.0), vnoise(q * 0.012 + 31.0)) - 0.5;
+      float f = fbm2(vec2(q.x * 0.0062 - uTime * 0.035, q.y * 0.021) + w * 1.3);
+      // 越高越稀：浓度阈值随高度抬升，雾的上缘自己散成一缕一缕，不会切出一条圆滑的边
+      float th = mix(0.30, 0.92, smoothstep(0.62, 1.32, y + 0.35 * (vnoise(q * 0.021 + 77.0) - 0.5)));
+      float a = smoothstep(th, th + 0.30, f) * smoothstep(0.34, 0.60, y) * 0.78;
+      a = max(a, 0.70 * exp(-max(q.y - 40.0, 0.0) / 70.0) * (0.55 + 0.8 * f));
+      // 凌霄阁前面让开，轮廓灯不被雾吃掉
+      a *= 1.0 - 0.85 * exp(-pow((q.x + 60.0) / 52.0, 2.0)) * smoothstep(0.80, 0.95, y);
+      vec3 mc = mix(vec3(0.105, 0.056, 0.074), vec3(0.036, 0.040, 0.080), sat(q.y / 200.0)) * (0.75 + 0.5 * f) * (1.0 + 0.45 * uSky.z);
+      hdr = mix(hdr, mc, sat(a));
+    }
+  }
+
+  // 硝烟是整片随风飘的薄雾，焰火只负责把它照亮：离哪朵花近，就染上哪朵花的颜色
+  if (uFire > 0.0 && dir.z > 0.05) {
+    float tp = (-352.0 - uEye.z) / dir.z;
+    if (tp > 0.0 && dist > tp - 50.0) {
+      vec2 q = (uEye + dir * tp).xy;
+      vec3 L = vec3(0.0);
+      float own = 0.0;
+      for (int i = 0; i < ${SHELL_N}; i++) {
+        float x = (uTime - uShellP[i].w) * ${FIRE_RATE.toFixed(2)};
+        if (x < 0.0) continue;
+        vec2 o = q - uShellP[i].xy - vec2(6.0 * x, -7.0 * x);
+        float R = uShellC[i].w * (0.40 + 0.75 * (1.0 - exp(-2.6 * x)));
+        float b2 = dot(o, o) / (R * R);
+        float e = (0.62 * exp(-x * 2.4) + 0.20 * exp(-x * 0.7)) * smoothstep(-0.02, 0.22, x) * sat(uShellC[i].w / 85.0);
+        L += mix(uShellC[i].rgb, vec3(1.0, 0.66, 0.42), 0.30) * e * (0.34 * exp(-b2 * 1.3) + 0.055 / (1.0 + b2 * 1.8));
+        own += exp(-b2 * 1.1) * (1.0 - exp(-x * 1.8));
+      }
+      if (own + L.r + L.b > 1.0e-3) {
+        vec2 w = vec2(vnoise(q * 0.016 + 3.0), vnoise(q * 0.016 + 57.0)) - 0.5;
+        float D = smoothstep(0.30, 0.76, fbm2(q * 0.021 + w * 1.9 - vec2(uTime * 0.06, 0.0)));
+        hdr += L * (0.05 + D * (0.45 + 1.05 * min(own, 1.6)));
+      }
     }
   }
 

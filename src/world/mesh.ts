@@ -139,13 +139,14 @@ export class Geo {
       for (let k = 0; k < seg; k++) {
         const a = base + i * (seg + 1) + k;
         const b = a + seg + 1;
-        this.idx.push(a, a + 1, b + 1, a, b + 1, b);
+        // (side, up, t) 是左手系，k 增大时绕轴顺时针转，三角形要反着写外壁才朝外
+        this.idx.push(a, b + 1, a + 1, a, b, b + 1);
       }
     }
   }
 
-  /** 圆柱（可带端盖） */
-  cyl(a: V3, b: V3, r: number, seg: number, m: Mat, caps = false, rb = r): void {
+  /** 圆柱 / 锥台（可带端盖）。inner：只画朝里的内壁，用于灯罩、烟囱口 */
+  cyl(a: V3, b: V3, r: number, seg: number, m: Mat, caps = false, rb = r, inner = false): void {
     const t = norm(sub(b, a));
     let side = cross(t, [0, 1, 0]);
     if (len(side) < 0.1) side = cross(t, [1, 0, 0]);
@@ -156,12 +157,14 @@ export class Geo {
     for (let k = 0; k <= seg; k++) {
       const ang = (k / seg) * Math.PI * 2;
       const d = add(mul(side, Math.cos(ang)), mul(up, Math.sin(ang)));
-      this.vert(mad(a, d, r), d, (k / seg) * Math.PI * 2 * r, 0, m);
-      this.vert(mad(b, d, rb), d, (k / seg) * Math.PI * 2 * r, L, m);
+      const n = inner ? mul(d, -1) : d;
+      this.vert(mad(a, d, r), n, (k / seg) * Math.PI * 2 * r, 0, m);
+      this.vert(mad(b, d, rb), n, (k / seg) * Math.PI * 2 * r, L, m);
     }
     for (let k = 0; k < seg; k++) {
       const i = base + k * 2;
-      this.idx.push(i, i + 2, i + 3, i, i + 3, i + 1);
+      if (inner) this.idx.push(i, i + 2, i + 3, i, i + 3, i + 1);
+      else this.idx.push(i, i + 3, i + 2, i, i + 1, i + 3);
     }
     if (caps) {
       for (const [c, n, rad, flip] of [[a, mul(t, -1), r, true], [b, t, rb, false]] as [V3, V3, number, boolean][]) {
@@ -172,8 +175,8 @@ export class Geo {
           this.vert(mad(c, d, rad), n, Math.cos(ang) * rad, Math.sin(ang) * rad, m);
         }
         for (let k = 0; k < seg; k++) {
-          if (flip) this.idx.push(ci, ci + k + 2, ci + k + 1);
-          else this.idx.push(ci, ci + k + 1, ci + k + 2);
+          if (flip) this.idx.push(ci, ci + k + 1, ci + k + 2);
+          else this.idx.push(ci, ci + k + 2, ci + k + 1);
         }
       }
     }

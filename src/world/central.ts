@@ -1,5 +1,6 @@
-import {V3, add, mix, norm, sub} from './math';
+import {V3, add, mix, mix3, norm, sub} from './math';
 import {Frame, Geo, MAT, Mat, SKIP, WORLD, catenary, hex, local} from './mesh';
+import {buildPeak, terrain} from './peak';
 import {Rng} from './rng';
 import {NEON, SIGN_STYLE, World} from './world';
 import {positionAt} from '../film/path';
@@ -13,7 +14,7 @@ export const SHORE = -336;
 
 /** 塔楼立面风格，写在 aDat.z */
 export const TOWER = {
-  OFFICE: 0, HOME: 1, BOC: 2, GRID: 3, RAINBOW: 4, HSBC: 5, MEDIA: 6, FINS: 7, ROUND: 8, PLAIN: 9, GOLD: 10, BOAT: 11,
+  OFFICE: 0, HOME: 1, BOC: 2, GRID: 3, CURTAIN: 4, HSBC: 5, MEDIA: 6, FINS: 7, ROUND: 8, PLAIN: 9, GOLD: 10, BOAT: 11, PEAK: 12, TWIN: 13,
 } as const;
 
 const tower = (style: number, c: V3, seed: number, h: number): Mat => ({id: MAT.TOWER, c, seed, p0: style, p1: h});
@@ -34,15 +35,19 @@ const block = (w: World, x: number, z: number, sx: number, sz: number, y0: numbe
   if (tag) w.collide([x - sx / 2, y0, z - sz / 2], [x + sx / 2, y0 + h, z + sz / 2], tag);
 };
 
-/** 多边形柱体（平面点逆时针，从上往下看），顶面可倾斜 */
-const prism = (w: World, pts: [number, number][], y0: number, tops: number[], m: Mat, cap: Mat): void => {
+/** 多边形柱体，顶面可倾斜。平面点两种绕向都收，统一成外墙朝外——绕反了正面会被剔除，只剩一副灯线骨架。face > 0 时每个面的横向 uv 统一按这个宽度铺，棱线落在整数倍上 */
+const prism = (w: World, pts: [number, number][], y0: number, tops: number[], m: Mat, cap: Mat, face = 0): void => {
   const n = pts.length;
+  if (pts.reduce((s, p, i) => s + p[0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * p[1], 0) < 0) {
+    prism(w, pts.slice().reverse(), y0, tops.slice().reverse(), m, cap, face);
+    return;
+  }
   let run = 0;
   for (let i = 0; i < n; i++) {
     const a = pts[i];
     const b = pts[(i + 1) % n];
-    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    // 外法线：平面点在 xz 中按"俯视逆时针"给出时，外侧为 (dz, -dx)
+    const L = face || Math.hypot(b[0] - a[0], b[1] - a[1]);
+    // 外法线：xz 平面有向面积为正时，外侧为 (dz, -dx)
     const nn = norm([b[1] - a[1], 0, -(b[0] - a[0])]);
     const g = w.g;
     const i0 = g.vert([a[0], y0, a[1]], nn, run, 0, m);
@@ -150,8 +155,8 @@ const hsbc = (w: World, x: number, z: number): void => {
   for (const px of [-12, 12]) w.g.box(WORLD, x + px, 3.5, z, 3, 7, D, {id: MAT.CONCRETE, c: hex(0x777d80), seed: 1});
 };
 
-/** 中环中心：八角星平面，彩虹灯带由着色器绘制 */
-const theCenter = (w: World, x: number, z: number): void => {
+/** 国金西侧的深色玻璃商厦：八角星平面、两级收分，楼顶只勾一圈细灯 */
+const curtainTower = (w: World, x: number, z: number): void => {
   w.chunk('c:center');
   const H = 178;
   const pts: [number, number][] = [];
@@ -160,10 +165,17 @@ const theCenter = (w: World, x: number, z: number): void => {
     const r = i % 2 ? 12.2 : 15.2;
     pts.push([x + Math.cos(a) * r, z + Math.sin(a) * r]);
   }
-  prism(w, pts, 0, pts.map(() => H), tower(TOWER.RAINBOW, hex(0x26303c), 77, H), tower(TOWER.PLAIN, hex(0x445060), 7, H));
+  const glass = tower(TOWER.CURTAIN, hex(0x2c3a48), 77, H);
+  const cap = tower(TOWER.PLAIN, hex(0x445060), 7, H);
+  prism(w, pts, 0, pts.map(() => H), glass, cap);
   const top: [number, number][] = pts.map(([a, b]) => [x + (a - x) * 0.55, z + (b - z) * 0.55]);
-  prism(w, top, H, top.map(() => H + 13), tower(TOWER.RAINBOW, hex(0x26303c), 77, H), tower(TOWER.PLAIN, hex(0x445060), 7, H));
-  line(w.g, [x, H + 13, z], [x, H + 42, z], 0.28, edge([1, 0.2, 0.3], 6, 1));
+  prism(w, top, H, top.map(() => H + 13), {...glass, p1: H + 13}, cap);
+  const trim = edge([1, 0.86, 0.68], 2.2, 0);
+  for (const [q, y, r] of [[pts, H + 0.1, 0.1], [top, H + 13.1, 0.08]] as [[number, number][], number, number][]) {
+    q.forEach((p, i) => { const n = q[(i + 1) % q.length]; line(w.g, [p[0], y, p[1]], [n[0], y, n[1]], r, trim); });
+  }
+  w.g.cyl([x, H + 13, z], [x, H + 40, z], 0.32, 6, {id: MAT.METAL, c: hex(0x9aa4ac), seed: 6}, true, 0.08);
+  w.g.box(WORLD, x, H + 40.3, z, 0.5, 0.5, 0.5, {id: MAT.LAMP, c: hex(0xff2a1a), p0: 9});
   w.collide([x - 15, 0, z - 15], [x + 15, H, z + 15], 'tower');
 };
 
@@ -248,35 +260,54 @@ const wheel = (w: World, x: number, z: number, R: number): void => {
   w.collide([x - R - 1.6, 0, z - 4], [x + R + 1.6, cy + R + 1.6, z + 4], 'wheel');
 };
 
-/** 力宝中心式双塔：八角平面 + 外凸体块。3 点 01 秒底鼓从两塔之间侧身穿过 */
+/** 力宝中心式双塔：八角平面 + 外凸体块 + 棱角上的金属灯槽。3 点 01 秒底鼓从两塔之间侧身穿过 */
 const twins = (w: World, x: number, z: number, gap: number): void => {
   w.chunk('c:twins');
+  const FACE = 2 * 11 * Math.sin(Math.PI / 8);
   for (const s of [-1, 1]) {
     const R = 11;
     const cx = x + s * (gap / 2 + R * 0.93);
     const H = s > 0 ? 118 : 106;
+    const col: V3 = s > 0 ? NEON.cyan : NEON.magenta;
     const oct = (r: number): [number, number][] => Array.from({length: 8}, (_, i) => {
       const a = -((i + 0.5) / 8) * Math.PI * 2;
       return [cx + Math.cos(a) * r, z + Math.sin(a) * r];
     });
-    const m = tower(TOWER.OFFICE, hex(0x7fa0b8), 30 + s, H);
+    const m = tower(TOWER.TWIN, hex(0x5f7f99), 30 + s, H);
     const cap = tower(TOWER.PLAIN, hex(0x5a6a78), 30, H);
+    const alu: Mat = {id: MAT.TOWER, c: hex(0x8d9aa6), seed: 12, p0: TOWER.PLAIN, p1: H};
     const p = oct(R);
-    prism(w, p, 0, p.map(() => H), m, cap);
-    // 外凸"树熊"体块只朝外侧与前后，避开穿越通道
-    for (const [y0, h] of [[22, 12], [48, 12], [74, 12]]) {
-      const q = oct(R * 1.0).map(([a, b]) => [cx + (a - cx) * 1.0 + s * 2.6, z + (b - z) * 1.12] as [number, number]);
-      prism(w, q, y0 + (s > 0 ? 6 : 0), q.map(() => y0 + h + (s > 0 ? 6 : 0)), m, cap);
+    prism(w, p, 0, p.map(() => H), m, cap, FACE);
+    // 外凸"树熊"体块只朝外侧与前后，避开穿越通道；上下沿各有一圈收边，底面封住
+    for (const y of [22, 48, 74]) {
+      const y0 = y + (s > 0 ? 6 : 0);
+      const q = oct(R).map(([a, b]) => [a + s * 2.6, z + (b - z) * 1.12] as [number, number]);
+      prism(w, q, y0, q.map(() => y0 + 12), m, cap, FACE);
+      const c0: V3 = [cx + s * 2.6, y0, z];
+      q.forEach((a, i) => {
+        const b = q[(i + 1) % 8];
+        w.g.tri([b[0], y0, b[1]], [a[0], y0, a[1]], c0, cap);
+        for (const yy of [y0, y0 + 12]) line(w.g, [a[0], yy, a[1]], [b[0], yy, b[1]], 0.17, alu);
+        line(w.g, [a[0], y0 - 0.14, a[1]], [b[0], y0 - 0.14, b[1]], 0.05, edge([1, 0.84, 0.66], 2.6, 0));
+      });
     }
-    // 迎着通道的棱线灯：穿过时拉成光轨
-    for (const i of [0, 1, 2, 3, 4, 5, 6, 7]) {
-      const c: V3 = s > 0 ? NEON.cyan : NEON.magenta;
-      line(w.g, [p[i][0], 0, p[i][1]], [p[i][0], H, p[i][1]], 0.12, edge(c, 8, 3, i));
-    }
+    // 棱线：一根铝槽托着一条细灯。迎着通道的几条最亮，穿过时拉成光轨；背面的压暗
+    p.forEach((a, i) => {
+      const o = (d: number): [number, number] => [cx + (a[0] - cx) * (1 + d / R), z + (a[1] - z) * (1 + d / R)];
+      const toward = -s * (a[0] - cx) > 0;
+      line(w.g, [o(0.02)[0], 0, o(0.02)[1]], [o(0.02)[0], H + 0.4, o(0.02)[1]], 0.26, alu);
+      line(w.g, [o(0.27)[0], 0, o(0.27)[1]], [o(0.27)[0], H, o(0.27)[1]], 0.065, edge(col, toward ? 6.5 : 2.8, 3, i));
+    });
+    // 每 12 米一道腰线：外挑的铝檐，灯藏在檐底往下洗
     for (let y = 12; y < H; y += 12) {
-      for (let i = 0; i < 8; i++) line(w.g, [p[i][0], y, p[i][1]], [p[(i + 1) % 8][0], y, p[(i + 1) % 8][1]], 0.07, edge(s > 0 ? NEON.cyan : NEON.magenta, 3.2, s > 0 ? 1 : 2, y));
+      const q = oct(R + 0.16);
+      for (let i = 0; i < 8; i++) {
+        const b = q[(i + 1) % 8];
+        line(w.g, [q[i][0], y + 0.12, q[i][1]], [b[0], y + 0.12, b[1]], 0.16, alu);
+        line(w.g, [q[i][0], y - 0.07, q[i][1]], [b[0], y - 0.07, b[1]], 0.035, edge(col, 1.8, s > 0 ? 1 : 2, y));
+      }
     }
-    w.collide([cx - R * 0.93, 0, z - R * 0.93], [cx + R * 0.93, H, z + R * 0.93], 'tower');
+    w.collide([cx - R * 0.96, 0, z - R * 0.96], [cx + R * 0.96, H, z + R * 0.96], 'tower');
   }
 };
 
@@ -290,7 +321,7 @@ const free = (x: number, z: number, sx: number, sz: number): boolean =>
 
 const generic = (w: World, rng: Rng, x: number, z: number, sx: number, sz: number, h: number, near: boolean): void => {
   const r = rng.f();
-  const style = r < 0.52 ? TOWER.OFFICE : r < 0.72 ? TOWER.HOME : r < 0.8 ? TOWER.GRID : r < 0.88 ? TOWER.FINS : r < 0.94 ? TOWER.ROUND : TOWER.MEDIA;
+  const style = r < 0.52 ? TOWER.OFFICE : r < 0.72 ? TOWER.HOME : r < 0.8 ? TOWER.GRID : r < 0.88 ? TOWER.FINS : r < 0.95 ? TOWER.CURTAIN : TOWER.MEDIA;
   const seed = rng.range(1, 90);
   const m = tower(style, rng.pick(TINTS), seed, h);
   const pod = rng.range(7, 13);
@@ -437,42 +468,6 @@ export const junk = (w: World, key: string): void => {
   sail(8.6, 8.6, 9.5, 5.4, 2.8, 1.5);
 };
 
-/** 太平山轮廓 */
-const peak = (w: World): void => {
-  w.chunk('h:peak');
-  const nx = 90;
-  const nz = 14;
-  const H = (x: number, z: number): number => {
-    const ridge = 205 * Math.exp(-(((x + 120) / 210) ** 2)) + 170 * Math.exp(-(((x - 210) / 190) ** 2)) + 120 * Math.exp(-(((x + 470) / 190) ** 2)) + 128 * Math.exp(-(((x - 560) / 210) ** 2));
-    const rise = Math.min(1, Math.max(0, (z - 40) / 330));
-    const n = Math.sin(x * 0.021 + 1.3) * 9 + Math.sin(x * 0.047 + z * 0.02) * 6 + Math.sin(x * 0.11 + z * 0.05) * 2.4;
-    return ridge * (rise * rise * (3 - 2 * rise)) + n * rise;
-  };
-  const m: Mat = {id: MAT.TOWER, c: hex(0x1d2a2a), seed: 5, p0: 12, p1: 200};
-  const X = (i: number): number => -900 + (i / nx) * 1800;
-  const Z = (j: number): number => 40 + (j / nz) * 400;
-  for (let i = 0; i < nx; i++) {
-    for (let j = 0; j < nz; j++) {
-      const p = (a: number, b: number): V3 => [X(a), H(X(a), Z(b)), Z(b)];
-      const a = p(i, j);
-      const b = p(i + 1, j);
-      const c = p(i + 1, j + 1);
-      const d = p(i, j + 1);
-      w.g.quad(d, c, b, a, m, [a[0], a[2], b[0], c[2]]);
-    }
-  }
-  // 山顶广场的碗形剪影
-  const tx = -128;
-  const tz = 372;
-  const ty = H(tx, tz) - 2;
-  for (const [dy, r, h] of [[0, 9, 12], [12, 16, 5]]) block(w, tx, tz, r * 1.5, r, ty + dy, h, tower(TOWER.OFFICE, hex(0xb7c4cf), 71, 20), null);
-};
-export const terrain = (x: number, z: number): number => {
-  const ridge = 205 * Math.exp(-(((x + 120) / 210) ** 2)) + 170 * Math.exp(-(((x - 210) / 190) ** 2)) + 120 * Math.exp(-(((x + 470) / 190) ** 2)) + 128 * Math.exp(-(((x - 560) / 210) ** 2));
-  const rise = Math.min(1, Math.max(0, (z - 40) / 330));
-  return ridge * (rise * rise * (3 - 2 * rise));
-};
-
 export const buildCentral = (w: World): void => {
   const rng = new Rng(19970701);
   reserved.length = 0;
@@ -483,7 +478,7 @@ export const buildCentral = (w: World): void => {
   bankOfChina(w, 62, -246); R(44, 80, -264, -228);
   hsbc(w, -36, -240); R(-54, -18, -252, -228);
   ifc(w, -96, -296); R(-116, -76, -316, -276);
-  theCenter(w, -176, -262); R(-195, -157, -281, -243);
+  curtainTower(w, -176, -262); R(-195, -157, -281, -243);
   centralPlaza(w, 206, -262); R(184, 228, -286, -240);
   conventionCentre(w, 150, -326); R(98, 202, -345, -300);
   wheel(w, -34, -326, 18); R(-56, -10, -336, -314);
@@ -507,6 +502,9 @@ export const buildCentral = (w: World): void => {
   mark(42, -290, 22, 22, 88, TOWER.OFFICE, hex(0x8fa6b8), 22);
   mark(-150, -210, 24, 24, 118, TOWER.OFFICE, hex(0x7f95a8), 26);
   mark(138, -222, 22, 22, 128, TOWER.FINS, hex(0x9db0c0), 27);
+  // 东西两翼各立一栋酒店，楼顶是光柱的灯位（见 show.ts 的 BEAMS）
+  mark(300, -300, 24, 22, 92, TOWER.CURTAIN, hex(0x7f95a8), 33);
+  mark(-300, -300, 24, 22, 88, TOWER.FINS, hex(0x9db0c0), 34);
   R(-19, 32, -345, -125); // 飞行通道
 
   // 街区网格填充：岸线一排矮、往里渐高，靠近中环更密
@@ -519,23 +517,25 @@ export const buildCentral = (w: World): void => {
       const cz = z + rng.range(-3, 3);
       if (!free(cx, cz, sx + 4, sz + 4)) continue;
       if (rng.chance(0.08)) continue;
-      const env = 50 + 62 * Math.exp(-((cx / 200) ** 2)) + 26 * Math.exp(-(((cx + 330) / 120) ** 2)) + 30 * Math.exp(-(((cx - 330) / 130) ** 2));
+      // 两翼（湾仔、上环）压低，让出后面的山脊
+      const env = 42 + 70 * Math.exp(-((cx / 200) ** 2)) + 10 * Math.exp(-(((cx + 330) / 120) ** 2)) + 12 * Math.exp(-(((cx - 330) / 130) ** 2));
       const h = Math.max(30, env * rng.range(0.62, 1.32) * (z < -310 ? 0.62 : 1));
       w.chunk(`c:${Math.floor(cx / 140)}`);
       generic(w, rng, cx, cz, sx, sz, h, Math.abs(cx) < 260);
     }
   }
-  // 半山住宅：沿山势爬升的铅笔楼
-  for (let i = 0; i < 210; i++) {
-    const x = rng.range(-560, 560);
-    const z = rng.range(46, 235);
+  // 半山住宅：沿山势爬升的铅笔楼，越往上越疏、越矮
+  for (let i = 0; i < 230; i++) {
+    const x = rng.range(-700, 700);
+    const u = Math.pow(rng.f(), 1.35);
+    const z = 38 + 118 * u;
     const y0 = terrain(x, z) - 6;
-    const h = rng.range(46, 88);
-    const s = rng.range(9, 14);
+    const h = rng.range(34, 60) * (1 - 0.55 * u);
+    const s = rng.range(8, 12);
     w.chunk(`h:${Math.floor(x / 280)}`);
-    block(w, x, z, s, s * rng.range(0.8, 1.3), y0, h, tower(TOWER.HOME, rng.pick(TINTS), rng.range(1, 90), h), null);
+    block(w, x, z, s, s * rng.range(0.8, 1.3), y0, h, tower(TOWER.HOME, rng.pick(TINTS), rng.range(1, 90), y0 + h), null);
   }
-  peak(w);
+  buildPeak(w);
   kowloon(w);
   fairway(w);
 
@@ -574,8 +574,9 @@ const fairway = (w: World): void => {
   const steel: Mat = {id: MAT.METAL, c: hex(0x4a5258), seed: 4};
   const bulb = ([x, y, z]: V3, s: number, c: V3, p0: number): void => w.g.box(WORLD, x, y, z, s, s, s, {id: MAT.LAMP, c, p0});
   const post = (x: number, z: number, H: number, inner: number, col: V3): void => {
-    // 海面上没有光场，浮筒的颜色来自自己顶上那几盏灯
-    w.g.cyl([x, -1.2, z], [x, 1.5, z], 0.85, 12, {id: MAT.LAMP, c: col, p0: 0.3, p1: 1}, true);
+    // 海面上没有光场：浮筒本体压到几乎全黑，只在顶沿和水线各留一圈灯
+    w.g.cyl([x, -1.2, z], [x, 1.5, z], 0.85, 12, {id: MAT.LAMP, c: mix3(col, [0.6, 0.6, 0.7], 0.35), p0: 0.035, p1: 1}, true);
+    for (const [y, r] of [[1.42, 0.05], [0.35, 0.035]]) w.g.cyl([x, y, z], [x, y + r * 2, z], 0.88, 12, {id: MAT.LAMP, c: col, p0: 1.5, p1: 1});
     const leg = (i: number, j: number, y: number): V3 => {
       const r = mix(0.42, 0.13, (y - 1.5) / (H - 1.5));
       return [x + i * r, y, z + j * r];
@@ -689,7 +690,7 @@ const kowloon = (w: World): void => {
   };
   mark(-300, -1190, 34, 284, TOWER.MEDIA, [0.25, 0.65, 1], 3);
   mark(-222, -1196, 24, 158, TOWER.GOLD, [1, 0.5, 0.14], 1);
-  mark(66, -1180, 24, 152, TOWER.RAINBOW, [1, 0.1, 0.45], 2);
+  mark(66, -1180, 24, 152, TOWER.CURTAIN, [1, 0.72, 0.42], 2);
   mark(400, -1172, 22, 118, TOWER.FINS, [0.2, 1, 0.6], 1);
   block(w, -40, -1186, 66, 12, 0, 40, tower(TOWER.MEDIA, hex(0x59687a), 91, 40), null);
   block(w, 190, -1184, 54, 12, 0, 46, tower(TOWER.MEDIA, hex(0x59687a), 92, 46), null);

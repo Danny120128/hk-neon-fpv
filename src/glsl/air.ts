@@ -1,3 +1,4 @@
+import {SHELLS, STARS} from '../film/show';
 import {COMMON} from './common';
 
 const DEPTH = /* glsl */ `
@@ -9,7 +10,10 @@ void clipDepth(float d) {
 }
 `;
 
-/** 楼顶激光：面向镜头的长条光束，由空气里的雨雾显形 */
+/**
+ * 体积光柱：面向镜头的长条，宽度沿长度线性扩散。锥体里的光通量不变，截面越大越稀薄，
+ * 所以亮度按 1/宽度 衰减，再叠一层雾的吸收；横截面是高斯，没有硬边。
+ */
 export const BEAM_VERT = /* glsl */ `
 precision highp float;
 in vec3 position;
@@ -27,23 +31,21 @@ out vec3 vP;
 out vec3 vC;
 out vec2 vS;
 void main() {
-  float yaw = aD.x + aD.z * sin(uTime * 1.15 + aD.w * 6.0);
-  float pit = aD.y + 0.10 * sin(uTime * 0.9 + aD.w * 11.0);
-  // 港岛朝 -Z 射出激光；九龙（group 3）朝 +Z 射出更粗的探照灯
+  float yaw = aD.x + aD.z * sin(uTime * 0.85 + aD.w * 6.0);
+  float pit = aD.y + 0.09 * sin(uTime * 0.7 + aD.w * 11.0);
+  // 港岛的光柱朝 -Z 斜射上天；九龙（group 3）朝 +Z
   bool kow = aC.w > 2.5;
   vec3 d = vec3(sin(yaw) * cos(pit), sin(pit), (kow ? 1.0 : -1.0) * cos(yaw) * cos(pit));
-  float s = position.x * position.x;
-  vec3 c = aO.xyz + d * s * aO.w;
+  float s = position.x * position.x, l = s * aO.w;
+  vec3 c = aO.xyz + d * l;
   vec3 side = normalize(cross(d, uEye - c));
-  float w = max(0.35 + 0.6 * s, distance(c, uEye) * uPix * 0.9);
+  // 画出来的条带比光柱本身宽一倍，留给高斯的尾巴
+  float core = 0.9 + l * (kow ? 0.030 : 0.036);
+  float w = max(core * 2.1, distance(c, uEye) * uPix * 1.5);
   vP = c + side * position.y * w;
   float g = aC.w < 1.5 ? uPulse.x : uPulse.y;
-  vC = aC.rgb * (0.25 + 1.25 * g + 0.5 * uPulse.z) * uBeams * (0.35 / w + 0.25);
-  if (kow) {
-    w = 1.5 + 11.0 * s;
-    vP = c + side * position.y * w;
-    vC = aC.rgb * uKow.z * (0.30 + 0.55 * uPulse.x + 0.75 * uPulse.z) / (0.55 + 1.6 * s);
-  }
+  float gain = kow ? uKow.z * (0.30 + 0.55 * uPulse.x + 0.75 * uPulse.z) * 1.7 : (0.50 + 0.85 * g + 0.40 * uPulse.z) * uBeams;
+  vC = aC.rgb * gain * (0.75 / core + 0.55 * exp(-l / 9.0)) * exp(-l / (aO.w * 0.42));
   vS = vec2(s, position.y);
   gl_Position = uVP * vec4(vP, 1.0);
 }`;
@@ -59,77 +61,134 @@ void main() {
   float d = distance(vP, uEye);
   if (uMirror > 0.5 && vP.y < 0.0) discard;
   clipDepth(d);
-  float a = exp(-vS.y * vS.y * 5.0) * pow(1.0 - vS.x, 1.6);
-  a *= 0.55 + 0.9 * noise3(vP * 0.045 + vec3(uTime * 0.6, 0.0, 0.0));
+  float a = max(exp(-vS.y * vS.y * 4.4) - 0.0123, 0.0) * smoothstep(1.0, 0.55, vS.x);
+  // 飘过光柱的雨雾：大团缓慢，小团细碎，对比压低才像空气
+  a *= 0.55 + 0.60 * noise3(vP * 0.022 + vec3(uTime * 0.5, 0.0, 0.0)) + 0.30 * noise3(vP * 0.085 + vec3(uTime * 1.1, uTime * 0.6, 0.0));
   a *= smoothstep(0.0, 25.0, d);
   oC = vec4(vC * a, 0.0);
   oS = vec4(0.0);
 }`;
 
-/** 烟花：每颗星拖着若干段余烬，位置完全由解析弹道给出 */
+/**
+ * 焰火。星药只有初速度，之后全靠空气阻力和重力：先冲开、再减速、最后往下坠。
+ * 火丝不是画上去的直线，而是星药一路洒下的余烬——每段余烬停在当时的位置上，自己接着飘落、变红、熄灭。
+ */
+export const SHELL_N = SHELLS.length;
+export const FIRE_RATE = 2.0; // 焰火时钟比实景快，片尾一秒里要走完"盛开—下坠"
 export const FIREWORK_VERT = /* glsl */ `
 ${COMMON}
 in vec3 position;
 in vec4 aSeed;   // 方向 u v、速度差、随机
-in vec2 aIdx;    // 弹序号、余烬段
+in vec2 aIdx;    // 弹序号、余烬段（100 散落火星，200 升空火尾）
 uniform mat4 uVP;
 uniform float uPix;
 uniform vec2 uRes;
-uniform vec4 uShellP[12]; // 位置 + 起爆时刻
-uniform vec4 uShellC[12]; // 颜色 + 半径
-uniform vec4 uShellK[12]; // 花芯颜色 + 弹型
+uniform vec4 uShellP[${SHELL_N}]; // 位置 + 起爆时刻
+uniform vec4 uShellC[${SHELL_N}]; // 颜色 + 半径
+uniform vec4 uShellK[${SHELL_N}]; // 花芯颜色 + 弹型（小数位是升空火尾强度）
 out vec3 vC;
 out vec2 vS;
 out float vD;
-vec3 star(vec4 S, float R, float x, float kind, float inner) {
-  float z = aSeed.x * 2.0 - 1.0, a = aSeed.y * 6.28318;
-  float r = sqrt(max(1.0 - z * z, 0.0));
-  vec3 d = vec3(cos(a) * r, z, sin(a) * r);
-  // 真实礼花弹的星药装填不均：速度有散布，棕榈弹的枝条差异更大
-  float sp = (kind > 1.5 ? 0.74 + 0.36 * aSeed.z : 0.86 + 0.18 * aSeed.z) * mix(1.0, 0.44, inner);
-  float drag = kind > 0.5 && kind < 1.5 ? 2.25 : 2.8;
-  vec3 p = d * R * sp * (1.0 - exp(-drag * x)) * 1.05;
-  float g = kind > 0.5 && kind < 1.5 ? 17.0 : (kind > 1.5 ? 10.0 : 5.5);
-  p.y -= g * x * x * (0.8 + 0.4 * aSeed.w);
-  p.x += 3.0 * x * x;
-  return S.xyz + p;
+const float RATE = ${FIRE_RATE.toFixed(2)};
+
+vec3 star(vec3 o, vec3 d, float R, float k, float vt, float x) {
+  float e = 1.0 - exp(-k * x);
+  // 末速度下坠 + 弹体残余的上冲 + 风
+  return o + d * R * e + vec3(5.0, 11.0, -3.0) * e - vec3(0.0, vt * (x - e / k), 0.0) + vec3(4.5 * x, 0.0, 0.0);
 }
+vec3 fall(float a) { return vec3(3.0 * a, -(2.5 * a + 9.0 * a * a), 0.0); }
+
 void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   vC = vec3(0.0); vS = vec2(0.0); vD = 0.0;
-  int k = int(aIdx.x + 0.5);
-  vec4 S = uShellP[k], C = uShellC[k], K = uShellK[k];
-  float x = uTime - S.w;
-  if (x < 0.0 || x > 2.6) return;
-  bool willow = K.w > 0.5 && K.w < 1.5, palm = K.w > 1.5;
-  if (palm && aSeed.w > 0.24) return;
-  float inner = !willow && !palm ? step(aSeed.w, 0.30) : 0.0;
-  float DT = willow ? 0.088 : palm ? 0.070 : mix(0.040, 0.030, inner);
-  float x1 = x - aIdx.y * DT, x0 = x1 - DT * 1.04;
-  if (x1 <= 0.0) return;
-  vec3 p0 = star(S, C.w, max(x0, 0.0), K.w, inner), p1 = star(S, C.w, x1, K.w, inner);
-  vec4 a = uVP * vec4(p0, 1.0), b = uVP * vec4(p1, 1.0);
-  if (a.w < 0.5 || b.w < 0.5) return;
-  vec2 sa = a.xy / a.w * uRes * 0.5, sb = b.xy / b.w * uRes * 0.5;
-  vec2 d = sb - sa;
-  float L = length(d);
-  vec2 t = L > 1e-3 ? d / L : vec2(0.0, 1.0), n = vec2(-t.y, t.x);
+  int id = int(aIdx.x + 0.5);
+  vec4 S = uShellP[id], C = uShellC[id], K = uShellK[id];
+  float kind = floor(K.w + 0.001), rise = fract(K.w + 0.001) * 2.0;
+  float real = uTime - S.w, x = real * RATE;
+  if (real < -0.62 || x > 4.4) return;
+  vec4 q = aSeed;
+  vec3 p0, p1, c;
+  float e, r;
+
+  if (aIdx.y > 150.0) {
+    // 升空：金色火尾一路洒落，越接近爆点越慢
+    if (rise < 0.01 || real > 0.30) return;
+    float a = q.x * 0.40, tb = real - a;
+    if (tb > 0.0) return;
+    float u = 1.0 + tb / 1.05;
+    vec3 o = vec3(S.x * 0.94 + 9.0 * sin(float(id) * 2.4), 3.0, S.z);
+    p1 = mix(o, S.xyz, 1.0 - pow(1.0 - u, 1.7));
+    p1 += (vec3(q.y, q.z, q.w) - 0.5) * vec3(3.4, 2.0, 3.4) * (0.25 + a * 5.0) - vec3(0.0, 14.0 * a * a * 6.0, 0.0);
+    p0 = p1 + vec3(0.0, 1.6, 0.0);
+    c = mix(vec3(1.0, 0.74, 0.42), vec3(1.0, 0.34, 0.07), smoothstep(0.0, 0.25, a));
+    e = rise * 7.0 * pow(1.0 - a / 0.40, 1.6) * (0.35 + 0.9 * q.w) * smoothstep(0.30, 0.0, real);
+    r = 0.24;
+  } else {
+    if (x < 0.0) return;
+    bool willow = kind == 1.0, palm = kind == 2.0, strobe = kind == 3.0;
+    if (palm && q.w > 0.20 && aIdx.y < 50.0) return;
+    if (strobe && aIdx.y > 0.5 && aIdx.y < 50.0) return;
+    float inner = kind == 0.0 ? step(q.w, 0.28) : 0.0;
+    float k = willow ? 2.0 : palm ? 2.5 : strobe ? 3.4 : 2.9;
+    float vt = (willow ? 46.0 : palm ? 34.0 : strobe ? 12.0 : 27.0) * sqrt(C.w / 80.0);
+    // 尾迹长度：柳的余烬几乎一路亮到起爆点，菊花只留外圈一截
+    float tail = willow ? min(x, 2.3) : palm ? min(x, 1.1) : mix(0.66, 0.44, inner) * (0.7 + 0.6 * q.z);
+    float life = (willow ? 4.0 : palm ? 2.7 : strobe ? 3.3 : 2.5) * (0.74 + 0.5 * q.z);
+    float z = q.x * 2.0 - 1.0, a = q.y * 6.28318;
+    vec3 d = vec3(cos(a) * sqrt(max(1.0 - z * z, 0.0)), z, sin(a) * sqrt(max(1.0 - z * z, 0.0)));
+    // 装药、壳体都不均匀：速度有散布，整朵花略微压扁、歪斜
+    d *= vec3(1.0, 0.92 + 0.12 * h1(float(id) + 3.0), 1.0) * (0.78 + (palm ? 0.40 : 0.30) * sqrt(q.z)) * mix(1.0, 0.45, inner);
+    d *= 1.0 + 0.16 * (vnoise(d.xy * 1.7 + float(id) * 9.0) - 0.5) * 2.0;
+    vec3 base = mix(C.rgb, K.rgb, inner);
+    vec3 ember = vec3(1.0, 0.30, 0.055);
+    if (aIdx.y > 50.0) {
+      // 从火丝上迸出来的细碎火星，各自明灭
+      float xe = mix(willow ? 0.35 : 0.55, willow ? 2.4 : 1.7, q.w), g = x - xe;
+      float hold = 0.30 + 0.35 * q.z;
+      if (g < 0.0 || g > hold) return;
+      p1 = star(S.xyz, d, C.w, k, vt, xe) + fall(g) + (vec3(h1(q.x * 77.0), h1(q.y * 91.0), h1(q.z * 53.0)) - 0.5) * (1.0 + 7.0 * g);
+      p0 = p1;
+      float bl = h1(q.x * 131.0 + floor(uTime * 40.0) * 1.7);
+      c = mix(vec3(1.0, 0.80, 0.52), base, 0.35);
+      e = 8.0 * smoothstep(0.45, 0.75, bl) * (1.0 - g / hold);
+      r = 0.22;
+    } else {
+      float j = aIdx.y, age = j / ${(STARS.segments - 1).toFixed(1)};
+      // 靠近星头的一段分得细：那里正在拐弯下坠
+      float a0 = tail * pow(age, 1.45), a1 = tail * pow((j + 1.0) / ${(STARS.segments - 1).toFixed(1)}, 1.45);
+      float x1 = x - a0, x0 = max(x - a1 * 1.01, 0.0);
+      if (x1 <= 0.0) return;
+      p1 = star(S.xyz, d, C.w, k, vt, x1) + fall(a0);
+      p0 = strobe ? p1 : star(S.xyz, d, C.w, k, vt, x0) + fall(a1);
+      float lf = smoothstep(life, life * 0.45, x);
+      // 刚离开爆心的一瞬是白热的，马上落回本色；一部分星药烧到后段转成金银色
+      c = mix(base, vec3(1.0, 0.86, 0.64), 0.50 * exp(-x * 9.0) + 0.12 * step(j, 0.5));
+      if (kind == 0.0) c = mix(c, vec3(1.0, 0.72, 0.38), smoothstep(0.9, 1.3, x + 0.5 * q.z) * step(0.62, h1(q.w * 37.0)) * 0.85);
+      c = mix(c, ember, smoothstep(0.0, 0.75, age) * (willow || palm ? 0.70 : 0.40));
+      c = mix(c, vec3(0.55, 0.055, 0.010), smoothstep(0.60, 1.0, age) * 0.75);
+      float tw = 0.25 + 1.45 * h1(q.w * 91.0 + floor(uTime * 30.0) + j * 3.7);
+      e = lf * mix(1.0, tw, smoothstep(0.25, 1.1, x) * (0.40 + 0.60 * age)) * pow(1.0 - age * 0.95, willow ? 1.15 : 1.8);
+      // 星点还挤在一起时单颗压暗：绽开的瞬间是一团有丝缕的火，不是一只白球
+      e *= pow(1.0 - exp(-k * x), 1.35) * (palm ? 8.0 : willow ? 3.6 : 4.8) * (0.35 + 1.1 * q.w * q.w + 0.5 * step(j, 0.5));
+      r = mix(palm ? 0.60 : 0.26, 0.09, sqrt(age));
+      if (strobe) {
+        e = 10.0 * lf * smoothstep(0.05, 0.3, x) * smoothstep(0.62, 0.80, h1(q.w * 57.0 + floor(uTime * 22.0 + q.z * 5.0) * 1.3));
+        r = 0.30;
+      }
+    }
+  }
+  vec4 a4 = uVP * vec4(p0, 1.0), b4 = uVP * vec4(p1, 1.0);
+  if (a4.w < 0.5 || b4.w < 0.5) return;
+  vec2 sa = a4.xy / a4.w * uRes * 0.5, sb = b4.xy / b4.w * uRes * 0.5;
+  vec2 dl = sb - sa;
+  float L = length(dl);
+  vec2 t = L > 1e-3 ? dl / L : vec2(0.0, 1.0), n = vec2(-t.y, t.x);
   float dist = distance(p1, uEye);
-  float age = aIdx.y / 10.0;
-  float r = mix(palm ? 0.95 : 0.46, 0.13, sqrt(age)) / (dist * uPix);
-  float w = max(r, 0.8);
+  r /= dist * uPix;
+  float w = max(r, 0.75);
   vec2 s = mix(sa, sb, position.x) + t * (position.x * 2.0 - 1.0) * w * 0.5 + n * position.y * w;
-  float z = mix(a.z / a.w, b.z / b.w, position.x);
-  gl_Position = vec4(s / (uRes * 0.5), clamp(z, -1.0, 1.0), 1.0);
-  float life = smoothstep(willow ? 2.6 : 2.2, 1.1 + 0.6 * aSeed.w, x);
-  float tw = 0.55 + 0.9 * h1(aSeed.w * 91.0 + floor(x * 26.0) + aIdx.y);
-  float e = life * mix(1.0, tw, smoothstep(0.4, 1.0, x)) * pow(1.0 - age, willow ? 1.1 : 1.8);
-  vec3 base = mix(C.rgb, K.rgb, inner);
-  vec3 c = mix(base, vec3(1.0, 0.92, 0.78), 0.8 * exp(-x * 5.5) + 0.16 * step(aIdx.y, 0.5));
-  c = mix(c, vec3(1.0, 0.42, 0.10), smoothstep(0.05, 1.0, age) * (willow || palm ? 0.8 : 0.35));
-  // 刚起爆时所有星点挤在一处，单颗亮度要压低，否则会糊成一个白球
-  float crowd = mix(0.25, 1.0, smoothstep(0.0, 0.22, x));
-  vC = c * e * crowd * (palm ? 15.0 : willow ? 9.0 : 12.0) * (1.0 + 1.6 * exp(-x * 8.0)) * min(1.0, r / w);
+  gl_Position = vec4(s / (uRes * 0.5), clamp(mix(a4.z / a4.w, b4.z / b4.w, position.x), -1.0, 1.0), 1.0);
+  vC = c * e * min(1.0, r / w);
   vS = vec2(position.x * 2.0 - 1.0, position.y);
   vD = dist;
 }`;

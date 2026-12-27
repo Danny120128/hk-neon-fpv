@@ -260,7 +260,7 @@ export const tubeLamp = (w: World, f: Frame, u: number, v: number, col: V3, powe
 export const marketLamp = (w: World, p: V3, cordTop: V3): void => {
   w.g.tube([cordTop, add(p, [0, 0.16, 0])], 0.012, 4, {id: MAT.WIRE, c: [0.03, 0.03, 0.03]}, true);
   w.g.cyl(add(p, [0, 0.17, 0]), add(p, [0, -0.05, 0]), 0.07, 12, {id: MAT.LAMP, c: hex(0xff2a1c), p0: 1.15, p1: 1}, false, 0.215);
-  w.g.cyl(add(p, [0, -0.05, 0]), add(p, [0, 0.17, 0]), 0.21, 12, {id: MAT.LAMP, c: hex(0xffb27a), p0: 2.4, p1: 1}, false, 0.065);
+  w.g.cyl(add(p, [0, -0.05, 0]), add(p, [0, 0.17, 0]), 0.21, 12, {id: MAT.LAMP, c: hex(0xffb27a), p0: 2.4, p1: 1}, false, 0.065, true);
   w.g.cyl(add(p, [0, -0.045, 0]), add(p, [0, 0.06, 0]), 0.055, 8, {id: MAT.LAMP, c: hex(0xffe0b0), p0: 13}, true, 0.03);
   w.light({p: add(p, [0, -0.25, 0]), col: [1.0, 0.36, 0.14], power: 1.15, radius: 5.5});
   w.collide(add(p, [-0.22, -0.06, -0.22]), add(p, [0.22, 0.2, 0.22]), 'lamp');

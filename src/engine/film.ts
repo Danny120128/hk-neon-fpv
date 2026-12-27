@@ -3,7 +3,7 @@ import {STREET_SHIFT, WINDOW_VIEW, cafeCamera} from '../film/cafe';
 import {CameraState, FROZEN_AT, cameraAt, cityTime} from '../film/path';
 import {SignBoard, ambientGain} from '../film/signs';
 import {BPM, FPS, KICK_TIMES, SHUTTER, T, clap, downbeat, kick, samplesForFrame} from '../film/timeline';
-import {BEAMS, SHELLS, buildStars, fireGlow} from '../film/show';
+import {BEAMS, FIRE_FROM, SHELLS, buildStars, fireGlow} from '../film/show';
 import {TRAIL, WAVE_ORIGIN, buildSpray, cometAt, cometState, waveUniform} from '../film/wave';
 import {BEAM_FRAG, BEAM_VERT, FIREWORK_FRAG, FIREWORK_VERT} from '../glsl/air';
 import {BOKEH_FRAG, CAFE_FRAG} from '../glsl/cafe';
@@ -144,7 +144,7 @@ export class Film {
       uVPa: {value: new THREE.Matrix4()}, uVPb: {value: new THREE.Matrix4()}, uTf: {value: new THREE.Vector3()},
       uPulse: {value: new THREE.Vector4()}, uIgn: {value: new THREE.Vector4(-7, 20, -60, 0)}, uSince: {value: 9}, uKow: {value: new THREE.Vector4()},
       uWet: {value: 1}, uBoatA: {value: new THREE.Vector4()}, uBoatB: {value: new THREE.Vector4()}, uBeams: {value: 0},
-      uShellP: {value: SHELLS.map((x) => new THREE.Vector4(...x.p, x.t))}, uShellC: {value: SHELLS.map((x) => new THREE.Vector4(...x.col, x.r))}, uShellK: {value: SHELLS.map((x) => new THREE.Vector4(...x.core, x.kind))}, uFire: {value: 0},
+      uShellP: {value: SHELLS.map((x) => new THREE.Vector4(...x.p, x.t))}, uShellC: {value: SHELLS.map((x) => new THREE.Vector4(...x.col, x.r))}, uShellK: {value: SHELLS.map((x) => new THREE.Vector4(...x.core, x.kind + x.rise * 0.5))}, uFire: {value: 0},
       uBoxC: {value: new THREE.Vector3()}, uBox: {value: new THREE.Vector3(34, 20, 34)}, uWind: {value: new THREE.Vector3(0.9, -9.2, 0.7)}, uRainGain: {value: 1},
     };
 
@@ -193,7 +193,7 @@ export class Film {
     this.pFinal = new Pass(FULLSCREEN_VERT, FINAL_FRAG, {
       tHdr: {value: null}, tSk: {value: null}, tBloom: {value: null}, tStreak: {value: null}, uNoise: this.u.uNoise,
       uRes: this.u.uRes, uPxScale: this.u.uPxScale, uExposure: {value: 1}, uBloom: {value: 0.1}, uFrame: {value: 0},
-      uGrain: {value: 0.03}, uVig: {value: 0.5}, uCa: {value: 0.0035}, uLinearOut: {value: 0}, uFlash: {value: 0}, uStreak: {value: 1},
+      uGrain: {value: 0.03}, uVig: {value: 0.5}, uCa: {value: 0.0035}, uLinearOut: {value: 0}, uFlash: {value: 0}, uContrast: {value: 1}, uStreak: {value: 1},
     });
     this.rain = this.particles(RAIN_VERT, RAIN_FRAG, DROP_BAND.rain, 0xa11ce);
     this.splash = this.particles(SPLASH_VERT, SPLASH_FRAG, DROP_BAND.splash, 0xb0b0);
@@ -240,7 +240,7 @@ export class Film {
   /** 空中光效：镜像通道用硬件深度，主画面在着色器里与几何缓冲比较 */
   private air(t: number, mirrored: boolean): void {
     for (const sc of [this.beams, this.fire]) {
-      if (sc === this.fire && t < T.finale) continue;
+      if (sc === this.fire && t < FIRE_FROM) continue;
       if (sc === this.beams && this.u.uBeams.value < 0.01) continue;
       ((sc.children[0] as THREE.Mesh).material as THREE.Material).depthTest = mirrored;
       this.r.render(sc, this.cam);
@@ -287,7 +287,7 @@ export class Film {
     const fire = fireGlow(t);
     const lowFog = 1.0 + 0.45 * downbeat(t, 0.45) + 0.25 * kick(t, 0.2) + 0.25 * fire;
     u.uFogB.value.set(0.17 * lowFog, 0.082 * lowFog, 0.105 * lowFog, window || t < T.clap7 ? 0 : 20);
-    u.uFogK.value = keyed([[T.clap7, 0.0034], [T.kick10, 0.0030], [T.clap11, 0.0020], [T.harbour, 0.0006], [T.clap13, 0.0011], [T.finale, 0.0009]], t);
+    u.uFogK.value = keyed([[T.clap7, 0.0034], [T.kick10, 0.0030], [T.clap11, 0.0020], [T.harbour, 0.0006], [T.clap13, 0.0011], [T.finale, 0.00065]], t);
     u.uSky.value.set(1 + 0.25 * fire, 1, 0.7 * downbeat(t, 0.4) + 0.25 * kick(t, 0.2) + 0.55 * fire, t);
     // 颜料落地后整条巷子像刚上过一层清漆：倒影先冲到最亮，进大街前回到常态
     u.uWet.value = window ? 1 : keyed([[T.drop, 2.6], [T.clap1, 2.0], [T.clap1 + 0.05, 2.5], [T.kick2, 1.8], [T.street, 1.35], [T.clap7, 1.2]], t);
@@ -316,7 +316,7 @@ export class Film {
     const tan = Math.tan(c.fov / 2);
 
     u.uTime.value = t;
-    u.uFire.value = t >= T.finale ? 1 : 0;
+    u.uFire.value = t >= FIRE_FROM ? 1 : 0;
     u.uSub.value = i + (frame % 32) * 47;
     // 波前一帧能冲出半米：让它在一次曝光里只走四分之一的路，火边才咬得住，镜头自身的运动模糊不受影响
     const tf = clock(frame / FPS);
@@ -466,10 +466,11 @@ export class Film {
     if (t >= T.clap1) f.uFlash.value += 0.30 * Math.exp(-(t - T.clap1) / 0.07);
     // 炸开的头几帧靠圈内外的反差取胜，不靠过曝
     f.uExposure.value *= keyed([[T.drop - 0.01, 1], [T.drop, 0.80], [T.clap1, 0.84], [T.clap3, 0.92], [T.street, 1]], t);
-    f.uBloom.value = mode === 'cafe' ? 0.045 : 0.052;
+    f.uBloom.value = mode === 'cafe' ? 0.045 : keyed([[T.clap13, 0.052], [T.finale, 0.027]], t);
     f.uLinearOut.value = mode === 'card' ? 1 : 0;
     // 横向拉丝只留给开阔夜景里的强点光；素描段会在纸面上划出一条脏带
-    f.uStreak.value = keyed([[T.drop, 0.12], [T.drop + 0.3, 0.6], [T.street, 1]], t);
+    f.uStreak.value = keyed([[T.drop, 0.12], [T.drop + 0.3, 0.6], [T.street, 1], [T.harbour, 0.7], [T.finale - 0.1, 0.35]], t);
+    f.uContrast.value = mode === 'cafe' ? 1 : keyed([[T.clap7, 1], [T.central, 1.08], [T.harbour, 1.1], [T.finale, 1.2]], t);
     f.uVig.value = mode === 'cafe' ? 0.42 : 0.5;
     if (mode === 'cafe') {
       f.uExposure.value = 1;
