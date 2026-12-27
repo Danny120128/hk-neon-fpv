@@ -448,6 +448,8 @@ export class Film {
     f.uFrame.value = frame;
     f.uExposure.value = keyed([[T.drop, 1.0], [T.clap1, 1.0], [T.street, 1.02], [T.central, 1.1], [T.harbour, 1.15]], t);
     f.uFlash.value = 0.18 * downbeat(t, 0.12) + 0.14 * kick(t, 0.09) + 0.09 * clap(t, 0.07);
+    // 第二波涌出那一记拍掌：整条巷子跟着亮一下
+    if (t >= T.clap1) f.uFlash.value += 0.42 * Math.exp(-(t - T.clap1) / 0.08);
     // 炸开的头几帧靠圈内外的反差取胜，不靠过曝
     f.uExposure.value *= keyed([[T.drop - 0.01, 1], [T.drop, 0.72], [T.drop + 0.25, 0.82], [T.clap1, 1]], t);
     f.uBloom.value = mode === 'cafe' ? 0.045 : 0.052;
