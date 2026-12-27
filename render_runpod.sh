@@ -7,7 +7,7 @@
 #   bash render_runpod.sh --check      只配环境、验证硬件 WebGL、渲一帧测速
 #   bash render_runpod.sh --preview    用显卡渲 5 张定格到 previews/
 #
-# 可选变量：SAMPLES=20,40  CONCURRENCY=2  CRF=11  CHUNK=75  GL=angle-egl|vulkan|angle
+# 可选变量：SAMPLES=20,40  CONCURRENCY=2  CRF=11  GL=angle-egl|vulkan|angle
 # 中途断线：原样再跑一遍，已经落盘的帧会直接沿用。
 #
 # 说明：WebGL 走的是驱动里的图形库（EGL / Vulkan），不是 CUDA。有些镜像只挂载了 CUDA 部分，
@@ -171,16 +171,16 @@ info "Vulkan  $VK_JSON"
 step "验证硬件 WebGL"
 if ! REQUIRE_GPU=1 npm run -s gpu-probe; then
   echo
-  echo "设备节点：$(ls /dev/nvidia* /dev/dri/* 2>/dev/null | tr '\n' ' ')"
-  echo "图形库：$(ldconfig -p | grep -oE 'lib(EGL|GLX)_nvidia\.so\.0' | sort -u | tr '\n' ' ')"
+  echo "设备节点：$({ ls /dev/nvidia* /dev/dri/* 2>/dev/null || true; } | tr '\n' ' ')"
+  echo "图形库：$({ ldconfig -p | grep -oE 'lib(EGL|GLX)_nvidia\.so\.0' || true; } | sort -u | tr '\n' ' ')"
   die "浏览器没有用上显卡。先在 Pod 模板里设 NVIDIA_DRIVER_CAPABILITIES=all 重建；仍不行再试 GL=vulkan bash render_runpod.sh --check"
 fi
 
 # ───────────────────────── 6. 渲染 ─────────────────────────
 case "$MODE" in
   check)
-    step "满采样试渲一帧（第 158 帧，40 次子采样）"
-    FRAMES=158 npm run -s render:final
+    step "满采样试渲一帧（第 70 帧，色彩炸开，40 次子采样）"
+    FRAMES=70 npm run -s render:final
     echo
     echo "环境就绪。正式出片：bash render_runpod.sh"
     ;;

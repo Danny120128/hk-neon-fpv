@@ -49,7 +49,7 @@ export const verify = async (file, want = {}) => {
   const v = info.streams.find((s) => s.codec_type === 'video');
   const a = info.streams.find((s) => s.codec_type === 'audio');
   const rows = await decode(file);
-  // 逐帧全分辨率哈希：任何两帧完全一致都会现形
+  // 逐帧全分辨率哈希
   const md5 = execFileSync(ffmpeg(), ['-v', 'error', '-i', file, '-map', '0:v:0', '-f', 'framemd5', '-'], {encoding: 'utf8', maxBuffer: 1 << 26})
     .split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(',').pop().trim());
 
@@ -69,8 +69,14 @@ export const verify = async (file, want = {}) => {
       if (jump > 14 && back > 14 && Math.abs(rows[i - 1].mean - q.mean) < 0.35 * Math.min(jump, back)) flash.push(i);
     }
   });
+  // 有损编码后的重复帧不再逐字节相同，但它与前一帧的差异会比前后几帧小一个数量级
   const dup = [];
-  for (let i = 1; i < md5.length; i++) if (md5[i] === md5[i - 1]) dup.push(i);
+  for (let i = 1; i < rows.length; i++) {
+    const near = [];
+    for (let k = Math.max(1, i - 8); k <= Math.min(rows.length - 1, i + 8); k++) if (k !== i) near.push(rows[k].diff);
+    near.sort((x, y) => x - y);
+    if (md5[i] === md5[i - 1] || rows[i].diff < 0.25 * near[near.length >> 1]) dup.push(i);
+  }
 
   const dur = Number(info.format.duration);
   const checks = [
