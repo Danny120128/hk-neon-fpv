@@ -67,6 +67,18 @@ const vec3 BUN = vec3(-10.6, 0.0, 7.6);
 const vec3 LAMP = vec3(-27.0, 43.0, 31.0);
 const vec3 LAMPC = vec3(1.0, 0.60, 0.29) * 3000.0;
 
+/**
+ * 镜头上的点、灯面上的点、微表面的倾角是三组互相独立的随机数，必须各走各的步长。
+ * 共用一条序列的话，三者会锁死成一套固定的组合，虚焦边缘和软阴影里就总留着粗颗粒，采样再多也收敛不了。
+ * 这三组步长两两搭配时在四维里也铺得均匀（数值搜索得到）。
+ */
+const vec2 LENS = vec2(0.7548776662, 0.5698402910), LIGHT = vec2(0.92293265, 0.44988815), ROUGH = vec2(0.09422185, 0.77725527);
+float gI;                        // 这是本像素的第几个采样
+vec2 seq(vec2 a) {
+  vec2 k = a * 97.0;
+  return fract(vec2(blue(gl_FragCoord.xy, k), blue(gl_FragCoord.xy, k.yx + 29.0)) + gI * a);
+}
+
 float sq(float x) { return x * x; }
 float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
 float smax(float a, float b, float k) { return -smin(-a, -b, k); }
@@ -146,9 +158,16 @@ vec2 mapBun(vec3 p) {
   return r;
 }
 vec2 mapAll(vec3 p, float id) { return id == 5.0 || id == 6.0 || id == 7.0 || id == 8.0 ? mapCup(p) : mapBun(p); }
-vec3 normalAt(vec3 p, float id) {
+vec3 gradAt(vec3 p, float id) {
   vec2 e = vec2(0.012, -0.012);
-  return normalize(e.xyy * mapAll(p + e.xyy, id).x + e.yyx * mapAll(p + e.yyx, id).x + e.yxy * mapAll(p + e.yxy, id).x + e.xxx * mapAll(p + e.xxx, id).x);
+  return e.xyy * mapAll(p + e.xyy, id).x + e.yyx * mapAll(p + e.yyx, id).x + e.yxy * mapAll(p + e.yxy, id).x + e.xxx * mapAll(p + e.xxx, id).x;
+}
+vec3 normalAt(vec3 p, float id) { return normalize(gradAt(p, id)); }
+/** 沿切面挪开 o 之后，法线偏了多少（平方）。薄片的正中间梯度为零，当作没有偏 */
+float bend(vec3 P, vec3 N, vec3 o, float id) {
+  vec3 g = gradAt(P + o - N * dot(o, N), id);
+  float l = length(g);
+  return l > 1.0e-5 ? min(2.0 - 2.0 * dot(g / l, N), 2.0) : 0.0;
 }
 bool sph(vec3 ro, vec3 rd, vec3 c, float r, out vec2 t) {
   vec3 o = ro - c;
@@ -203,29 +222,41 @@ float aabb(vec3 ro, vec3 rd, vec3 lo, vec3 hi, out vec3 n) {
 }
 
 // ───────── 环境 ─────────
-/** 室内：暖色吊灯、一根老日光灯、暗红卡座；给玻璃、瓷器和桌面当反射源 */
-vec3 room(vec3 d) {
+/** 一盏灯在反射方向上的光斑，与方差 s2 的高斯卷积：灯糊开，总光量不变 */
+float lamp(vec3 d, vec3 l, float k, float s2) { float g = 1.0 / (1.0 + k * s2); return g * exp(-(1.0 - dot(d, normalize(l))) * k * g); }
+/** 半宽 w 的光带与标准差 s 的高斯卷积（tanh 近似误差函数；参数不夹住的话，有的显卡会算出 NaN） */
+float strip(float x, float w, float s) { vec2 e = tanh(clamp(vec2(x + w, x - w) / s, -9.0, 9.0)); return 0.5 * (e.x - e.y); }
+/**
+ * 室内：暖色吊灯、一根老日光灯、暗红卡座；给玻璃、瓷器和桌面当反射源。
+ * s2 是反射方向的方差（弧度²）：粗糙度、虚焦造成的散布都折进来直接积分，不靠撒点去撞那几盏小灯，所以没有盐粒
+ */
+vec3 room(vec3 d, float s2) {
   vec3 c = mix(vec3(0.030, 0.014, 0.007), vec3(0.150, 0.082, 0.038), smoothstep(-0.3, 0.8, d.y));
-  c += vec3(1.0, 0.60, 0.27) * 9.0 * exp(-(1.0 - dot(d, normalize(vec3(-0.46, 0.72, 0.52)))) * 260.0);
-  c += vec3(1.0, 0.62, 0.30) * 5.0 * exp(-(1.0 - dot(d, normalize(vec3(0.34, 0.62, 0.71)))) * 420.0);
-  c += vec3(1.0, 0.64, 0.33) * 3.0 * exp(-(1.0 - dot(d, normalize(vec3(-0.12, 0.46, 0.88)))) * 700.0);
-  vec2 t = vec2(d.x / max(d.y, 0.02) - 0.55, d.z / max(d.y, 0.02) - 1.5);
-  c += vec3(0.80, 0.95, 0.88) * 1.5 * smoothstep(0.10, 0.04, abs(t.y)) * smoothstep(0.75, 0.62, abs(t.x)) * step(0.02, d.y);
+  c += vec3(1.0, 0.60, 0.27) * 9.0 * lamp(d, vec3(-0.46, 0.72, 0.52), 260.0, s2);
+  c += vec3(1.0, 0.62, 0.30) * 5.0 * lamp(d, vec3(0.34, 0.62, 0.71), 420.0, s2);
+  c += vec3(1.0, 0.64, 0.33) * 3.0 * lamp(d, vec3(-0.12, 0.46, 0.88), 700.0, s2);
+  float y = max(d.y, 0.02), s = 1.18 * sqrt(s2) / y;
+  vec2 t = vec2(d.x / y - 0.55, d.z / y - 1.5);
+  c += vec3(0.80, 0.95, 0.88) * 1.5 * strip(t.y, 0.07, length(vec2(0.024, s * 2.0))) * strip(t.x, 0.685, length(vec2(0.05, s * 1.3))) * smoothstep(0.02, 0.10, d.y);
   return c;
 }
 vec3 outside(vec3 d, float blur) {
-  vec2 uv = d.xy / max(-d.z, 0.12) / vec2(uOutTan * 1.77778, uOutTan) * 0.5 + 0.5;
+  // 57° 以内是平面投影，和窗外那台镜头一致；再往两侧按角度匀速展开，否则掠射的倒影会把整条街反复折进几个像素，闪成颗粒
+  vec2 q = d.xy / max(-d.z, 0.02);
+  float l = length(q);
+  if (l > 1.54) q *= (1.54 + 3.37 * (atan(l) - 0.9950)) / l;
+  vec2 uv = q / vec2(uOutTan * 1.77778, uOutTan) * 0.5 + 0.5;
   uv = 1.0 - abs(1.0 - mod(uv, 2.0));
   return mix(textureLod(tBokA, uv, 0.0).rgb, textureLod(tBokB, uv, 0.0).rgb, blur);
 }
-vec3 env(vec3 P, vec3 R, float blur) {
+vec3 env(vec3 P, vec3 R, float blur, float s2) {
   if (R.z < -0.02) {
-    float t = (GZ - P.z) / R.z;
+    float t = (GZ - P.z) / R.z, w = 1.2 * sqrt(s2) * min(t, 60.0);
     vec3 h = P + R * t;
-    float in1 = smoothstep(-0.4, 1.4, h.y) * smoothstep(-15.6, -14.2, h.x);
-    return mix(room(R) * 0.35, outside(R, blur), in1);
+    float in1 = smoothstep(-0.4 - w, 1.4 + w, h.y) * smoothstep(-15.6 - w, -14.2 + w, h.x);
+    return mix(room(R, s2) * 0.35, outside(R, sat(blur + 2.2 * sqrt(s2))), in1);
   }
-  return room(R);
+  return room(R, s2);
 }
 
 // ───────── 字 ─────────
@@ -273,7 +304,7 @@ float vis(vec3 P, vec3 L, float d) {
   return trace(P, L, d, 30, id) < d ? 0.0 : 1.0;
 }
 vec3 keyLight(vec3 P, vec3 N, out vec3 L) {
-  vec2 u = r2seq(gl_FragCoord.xy, 3.0);
+  vec2 u = seq(LIGHT);
   float a = u.x * 2.0 * PI, r = 5.2 * sqrt(u.y);
   vec3 l = LAMP + vec3(cos(a) * r, 0.0, sin(a) * r) - P;
   float d = length(l);
@@ -367,7 +398,7 @@ vec3 cardLit(vec3 P, vec2 q, vec3 rd, bool simple) {
   if (!simple) {
     vec3 R = reflect(rd, CN);
     float F = 0.03 + 0.5 * pow(1.0 - max(dot(-rd, CN), 0.0), 5.0);
-    c += room(normalize(R + vec3(slope2(gl_FragCoord.xy, 41.0, 0.16), 0.0))) * F * 0.55;
+    c += room(R, 0.0128) * F * 0.55;
   }
   return c;
 }
@@ -382,9 +413,9 @@ vec3 reflected(vec3 P, vec3 R, float blur) {
     float r0, f0, m, ss;
     material(id, H, n, a, r0, f0, m, ss);
     vec3 l = normalize(LAMP - H);
-    return a * (fill(H, n) + LAMPC / 3600.0 * max(dot(n, l), 0.0)) + env(H, reflect(R, n), 0.6) * 0.05;
+    return a * (fill(H, n) + LAMPC / 3600.0 * max(dot(n, l), 0.0)) + env(H, reflect(R, n), 0.6, 0.0) * 0.05;
   }
-  return env(P, R, blur);
+  return env(P, R, blur, 0.0);
 }
 
 // ───────── 雨窗 ─────────
@@ -511,7 +542,7 @@ vec3 glass(vec3 P, vec3 rd, vec3 d0) {
   }
   // 玻璃内表面映出室内暖灯
   float F = 0.045 + 0.95 * pow(1.0 - abs(rd.z), 5.0);
-  c += room(vec3(rd.xy, -rd.z)) * F * 0.9;
+  c += room(vec3(rd.xy, -rd.z), 0.0) * F * 0.9;
   return c;
 }
 
@@ -548,10 +579,11 @@ float steam(vec2 q) {
 }
 
 void main() {
+  gI = mod(uSub, 4096.0);
   vec2 ndc = (gl_FragCoord.xy + uJit) / uRes * 2.0 - 1.0;
   vec3 d0 = uCF + uCR * ndc.x * uCL.x * uCL.y + uCU * ndc.y * uCL.x;
   // 薄透镜：光圈上取一点，指向对焦平面上的同一点
-  vec2 lu = r2seq(gl_FragCoord.xy, 7.0);
+  vec2 lu = seq(LENS);
   float la = lu.x * 2.0 * PI, lr = uCL.w * sqrt(lu.y);
   vec3 off = uCR * cos(la) * lr + uCU * sin(la) * lr;
   vec3 ro = uCP + off, rd = normalize(d0 * uCL.z - off);
@@ -595,7 +627,7 @@ void main() {
     if (length(w - CUP.xz) < 11.0 || length(w - BUN.xz) < 11.0) ao = occ(P, N, 0.0);
     ao *= 0.45 + 0.55 * smoothstep(0.0, 2.4, length(vec2(max(abs(w.x) - IMG.x - SIDE, 0.0), w.y)));
     col = alb * (keyLight(P, N, L) + fill(P, N) * ao) * (1.0 - 0.35 * wet);
-    vec2 sl = slope2(gl_FragCoord.xy, 13.0, rough) + (vec2(vnoise(w * 0.5), vnoise(w * 0.5 + 30.0)) - 0.5) * 0.012;
+    vec2 sl = slopeOf(seq(ROUGH), rough) + (vec2(vnoise(w * 0.5), vnoise(w * 0.5 + 30.0)) - 0.5) * 0.012;
     vec3 R = reflect(rd, normalize(vec3(sl.x, 1.0, sl.y)));
     R.y = abs(R.y);
     float F = 0.045 + 0.955 * pow(1.0 - max(V.y, 0.0), 5.0);
@@ -611,10 +643,8 @@ void main() {
     alb *= 0.75 + 0.4 * fbm2(w * 0.35);
     vec3 N = n4;
     col = alb * (keyLight(P, N, L) + fill(P, N));
-    vec2 sl = slope2(gl_FragCoord.xy, 17.0, 0.12);
-    vec3 R = reflect(rd, normalize(N + vec3(sl.x, sl.y, sl.x * 0.5)));
     float F = 0.045 + 0.95 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
-    col += min(env(P, R, 0.7), vec3(6.0)) * F * (1.0 - chip * 0.8);
+    col += min(env(P, reflect(rd, N), 0.7, 0.0288), vec3(6.0)) * F * (1.0 - chip * 0.8);
   } else if (kind == 5) {
     vec3 N = normalAt(P, id), alb;
     float rough, f0, metal, sss;
@@ -625,13 +655,18 @@ void main() {
     // 奶茶、牛油、面包都有一点次表面散射：把暗部抬成暖色
     di += LAMPC / 3600.0 * vec3(0.55, 0.24, 0.10) * sss * ao * (0.5 + 0.5 * dot(N, normalize(LAMP - P)));
     col = alb * di * (1.0 - metal);
-    vec3 H = normalize(L + V);
+    // 虚焦时一个像素的几十条视线散在半径 C 的一片表面上；匙羹这样弯得厉害的小件，法线在这片里差得很远，
+    // 灯的倒影只有一两条视线碰得到，画面上就是盐粒。把法线的散布并进高光和倒影的宽度，每条视线看到的都是一盏糊过的灯
+    float C = uCL.w * abs(dot(P - uCP, uCF) - uCL.z) / uCL.z, nv = 0.0;
+    if (C > 0.01) nv = (bend(P, N, uCR * C, id) + bend(P, N, uCU * C, id)) / 32.0;
+    vec3 Lc = LAMP - P;                      // 高光按整个灯面算：方向取灯心，灯的张角并进粗糙度
+    float d2 = dot(Lc, Lc), al = sq(max(rough, 0.12));
+    al = sqrt(al * al + 5.2 * 5.2 / d2 / 8.0 + 2.0 * nv);
+    vec3 H = normalize(Lc / sqrt(d2) + V);
     float fr = f0 + (1.0 - f0) * pow(1.0 - max(dot(N, V), 0.0), 5.0);
     vec3 sc = metal > 0.5 ? alb : vec3(1.0);
-    if (lum(E) > 0.0) col += min(sc * E * ggx(max(dot(N, H), 0.0), max(rough, 0.12)) * fr * 0.22, vec3(3.5));
-    vec2 sl = slope2(gl_FragCoord.xy, 19.0, rough * 0.55);
-    vec3 R = reflect(rd, normalize(N + uCR * sl.x + uCU * sl.y));
-    col += sc * min(env(P, R, sat(rough * 1.5)), vec3(8.0)) * fr * mix(0.55, 1.0, ao);
+    if (lum(E) > 0.0) col += min(sc * E * ggx(max(dot(N, H), 0.0), sqrt(al)) * fr * 0.22, vec3(3.5));
+    col += sc * min(env(P, reflect(rd, N), sat(rough * 1.5), 0.605 * rough * rough + 4.0 * nv), vec3(8.0)) * fr * mix(0.55, 1.0, ao);
   }
 
   // 奶茶热气：立在杯轴平面上的几缕细烟，被吊灯照亮，不透明度最高 0.18

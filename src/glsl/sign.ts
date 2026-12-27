@@ -99,6 +99,9 @@ void main() {
   if (layer == 0) {
     vec2 b = vHalf;
     float edge = -sdBox(vL, b);
+    // 招牌常常是侧着对镜头的：垂直于边框的方向上，一个像素到底盖住多宽，直接问屏幕导数。
+    // 用统一的下限去估，侧面看过去的包边和灯管就会细到时有时无
+    float ex = max(length(vec2(dFdx(edge), dFdy(edge))), dist * uPix), ex1 = ex * uPxScale;
     vec3 E, L, Lc;
     lightAt(vP + N * 0.2, N, E, L, Lc);
     E += uAmb;
@@ -111,10 +114,10 @@ void main() {
       float even = mix(1.0, 0.68, t1 * t1) * smoothstep(-0.02, 0.22, edge);
       vec3 base = style == 2 ? mix(vec3(1.0, 0.93, 0.8), vCol, 0.1) : vCol * 0.55 + 0.004;
       vec3 c = base * I * 1.55 * even * (0.72 + 0.4 * grime) * mix(1.0, 0.7, smoothstep(0.55, 0.9, streak));
-      float rim = smoothstep(0.075 + px, 0.075 - px, edge);
+      float rim = smoothstep(0.075 + ex, 0.075 - ex, edge);
       c = mix(c, vPanel * E * 1.2 + vec3(0.02), rim);
       c = mix(c * 0.02 + vPanel * E * 0.6, c, sat(I * 3.0));
-      if (style == 2) c += vCol * I * 2.6 * smoothstep(0.035 + px1, 0.0, abs(edge - 0.13)) * 0.6;
+      if (style == 2) c += vCol * I * 2.6 * smoothstep(0.035 + ex1, 0.0, abs(edge - 0.13)) * min(1.0, 0.035 / ex1 + 0.35) * 0.6;
       emit(c, N, mix(0.92, 0.25, rim), 0.6);
       return;
     }
@@ -134,7 +137,7 @@ void main() {
     float ring2 = abs(edge - 0.155);
     bool bulbs = seed > 0.7 && min(b.x, b.y) > 0.55;
     float r = 0.0135;
-    vec4 t1 = tube(ring, r, px1, vCol, I * 7.5);
+    vec4 t1 = tube(ring, r, ex1, vCol, I * 7.5);
     float glow = exp(-ring / 0.05) * 0.8 + exp(-abs(edge - 0.1) / 0.24) * 0.2;
     if (bulbs) {
       // 跑马灯泡：沿周长排布，按半拍跳格
@@ -147,12 +150,12 @@ void main() {
       c += warm * I * on * (9.0 * smoothstep(0.036 + px1, 0.018, dd) * min(1.0, 0.03 / px1) + 0.35 * exp(-dd / 0.05));
       glow *= 0.8;
     } else {
-      vec4 t2 = tube(ring2, r * 0.8, px1, vCol, I * 4.0);
+      vec4 t2 = tube(ring2, r * 0.8, ex1, vCol, I * 4.0);
       c = mix(c, t2.rgb, t2.a);
     }
     c += vCol * I * glow * (0.35 + 6.0 * lum(alb));
     c = mix(c, t1.rgb, t1.a);
-    float ink = smoothstep(0.02 + px1, 0.006, abs(edge - 0.1)) + 0.55 * smoothstep(0.015 + px1, 0.004, abs(edge - 0.16));
+    float ink = smoothstep(0.02 + ex1, 0.006, abs(edge - 0.1)) + 0.55 * smoothstep(0.015 + ex1, 0.004, abs(edge - 0.16));
     emit(c, N, sat(0.86 - 0.7 * ink - 0.16 * grime), 0.35);
     return;
   }

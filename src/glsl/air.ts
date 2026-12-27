@@ -1,5 +1,5 @@
 import {SHELLS, STARS} from '../film/show';
-import {COMMON, SWEEP} from './common';
+import {COMMON, DASH_FRAG, DASH_VERT} from './common';
 
 const DEPTH = /* glsl */ `
 uniform sampler2D tG;
@@ -100,9 +100,10 @@ uniform vec4 uShellP[${SHELL_N}]; // 位置 + 起爆时刻
 uniform vec4 uShellC[${SHELL_N}]; // 颜色 + 半径
 uniform vec4 uShellK[${SHELL_N}]; // 花芯颜色 + 弹型（小数位是升空火尾强度）
 out vec3 vC;
-out vec2 vS;
 out float vD;
-out float vH;            // 火丝被镜头横着扫过的半宽 ÷ 火丝半宽
+out vec3 vW;            // 火丝：离中线多远、被镜头横着扫过的半宽、半个像素（以火丝半宽为单位）
+flat out float vDot;    // 单颗火星
+${DASH_VERT}
 const float RATE = ${FIRE_RATE.toFixed(2)};
 
 vec3 star(vec3 o, vec3 d, float R, float k, float vt, float x) {
@@ -114,7 +115,7 @@ vec3 fall(float a) { return vec3(3.0 * a, -(2.5 * a + 9.0 * a * a), 0.0); }
 
 void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-  vC = vec3(0.0); vS = vec2(0.0); vD = 0.0; vH = 0.0;
+  vC = vW = vec3(0.0); vS = vH = vec2(0.0); vD = vDot = 0.0;
   int id = int(aIdx.x + 0.5);
   vec4 S = uShellP[id], C = uShellC[id], K = uShellK[id];
   float kind = floor(K.w + 0.001), rise = fract(K.w + 0.001) * 2.0;
@@ -202,39 +203,49 @@ void main() {
   vec4 a0 = A * vec4(p0, 1.0), a1 = B * vec4(p0, 1.0), b0 = A * vec4(p1, 1.0), b1 = B * vec4(p1, 1.0);
   if (min(min(a0.w, a1.w), min(b0.w, b1.w)) < 0.5) return;
   vec2 hr = uRes * 0.5, pa0 = a0.xy / a0.w * hr, pa1 = a1.xy / a1.w * hr, pb0 = b0.xy / b0.w * hr, pb1 = b1.xy / b1.w * hr;
-  // 单颗火星没有长度，它的轨迹就是镜头扫过的那一小段
-  vec2 sa = point ? pb0 : 0.5 * (pa0 + pa1), sb = point ? pb1 : 0.5 * (pb0 + pb1);
+  float dist = distance(p1, uEye);
+  r /= dist * uPix;
+  float w = max(r, 0.75 * uPxScale), z = clamp(mix(a0.z / a0.w, b0.z / b0.w, position.x), -1.0, 1.0);
+  vD = dist;
+  vC = c * e * min(1.0, r / w) * (cam ? uShut : 1.0);
+  if (point) {
+    // 单颗火星没有长度，它的轨迹就是镜头扫过的那一小段。镜像通道没有时间片，保留抖动来抗锯齿
+    vDot = 1.0;
+    vC *= 0.75;
+    gl_Position = vec4((dash(pb0, pb1, w) + (cam ? vec2(0.0) : uAA)) / hr, z, 1.0);
+    return;
+  }
+  vec2 sa = 0.5 * (pa0 + pa1), sb = 0.5 * (pb0 + pb1);
   vec2 mv = position.x < 0.5 ? pa1 - pa0 : pb1 - pb0;
   vec2 dl = sb - sa;
   float L = length(dl);
   vec2 t = L > 1e-3 ? dl / L : vec2(0.0, 1.0), n = vec2(-t.y, t.x);
-  float dist = distance(p1, uEye);
-  r /= dist * uPix;
-  float w = max(r, 0.75 * uPxScale), across = point ? 0.0 : dot(mv, n);
-  // 只有星头和单颗火星要圆头，中间各段首尾相接、不出头
-  float cap = aIdx.y > 50.0 || kind == 3.0 ? 0.5 : aIdx.y < 0.5 ? 0.5 * position.x : 0.0;
-  vec2 s = mix(sa, sb, position.x) + t * (position.x * 2.0 - 1.0) * w * cap
-    + position.y * (n * w + (point ? vec2(0.0) : 0.5 * mv * (across < 0.0 ? -1.0 : 1.0)));
-  gl_Position = vec4(s / hr, clamp(mix(a0.z / a0.w, b0.z / b0.w, position.x), -1.0, 1.0), 1.0);
-  vH = 0.5 * abs(across) / w;
-  vC = c * e * min(1.0, r / w) * (point ? w / (L + w) : 1.0) * (cam ? uShut : 1.0);
-  vS = vec2(position.x * 2.0 - 1.0, position.y);
-  vD = dist;
+  float across = dot(mv, n);
+  // 镜头静止时靠子像素抖动抗锯齿；扫起来以后扣掉抖动、改用像素宽的积分，相邻子帧的边才对得齐
+  float still = cam ? 1.0 - smoothstep(0.3, 1.2, length(mv)) : 1.0;
+  vW = vec3(0.0, 0.5 * abs(across) / w, 0.5 * (1.0 - still) / w);
+  vW.x = position.y * (1.0 + vW.y + vW.z);
+  // 只有星头要圆头，中间各段首尾相接、不出头
+  float cap = aIdx.y > 50.0 ? 0.5 : aIdx.y < 0.5 ? 0.5 * position.x : 0.0;
+  vec2 s = mix(sa, sb, position.x) - uAA * (1.0 - still) + t * (position.x * 2.0 - 1.0) * w * cap
+    + position.y * (n * (w + 0.5 * (1.0 - still)) + 0.5 * mv * (across < 0.0 ? -1.0 : 1.0));
+  gl_Position = vec4(s / hr, z, 1.0);
 }`;
 export const FIREWORK_FRAG = /* glsl */ `
 precision highp float;
 precision highp sampler2D;
 ${DEPTH}
 in vec3 vC;
-in vec2 vS;
 in float vD;
-in float vH;
+in vec3 vW;
+flat in float vDot;
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oS;
-${SWEEP}
+${DASH_FRAG}
 void main() {
   clipDepth(vD);
-  float a = sweep(vS.y * (1.0 + vH), vH); // 火丝横着被镜头扫过
+  // 火丝横着被镜头扫过；单颗火星沿着去向被扫过
+  float a = vDot > 0.5 ? dash() : sweep(vW.x, vW.y, vW.z);
   oC = vec4(vC * a, 0.0);
   oS = vec4(0.0);
 }`;

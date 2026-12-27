@@ -21,7 +21,7 @@ void main() {
 export const REFLECT = /* glsl */ `
 uniform sampler2D uMir;
 uniform mat4 uVPmir;
-uniform float uMirPix;
+uniform vec3 uEyeV; // 视点在这个子帧时间片里走过的位移
 
 vec4 mirAt(vec3 H) {
   vec4 c = uVPmir * vec4(H, 1.0);
@@ -30,13 +30,17 @@ vec4 mirAt(vec3 H) {
   uv = clamp(uv, vec2(0.002), vec2(0.998));
   return textureLod(uMir, uv, 0.0);
 }
-/** P 地面点，V 指向视点，n 微表面法线 */
-vec4 mirror(vec3 P, vec3 V, vec3 n, float dg) {
-  vec3 R0 = vec3(-V.x, V.y, -V.z);
-  vec4 c = mirAt(P + R0 * 4.0);
-  // 中心光线先估一次命中距离，再沿扰动后的方向取样
-  vec4 k = mirAt(P + R0 * max(c.a - dg, 0.05));
-  float s = max(k.a - dg, 0.03);
+/** 沿镜面方向看，倒影里那样东西有多远。一个像素只需读一次，后面每多取一个磨砂样本只多一次贴图读取 */
+float mirDist(vec3 P, vec3 V, float dg) { return max(mirAt(P + vec3(-V.x, V.y, -V.z) * 4.0).a - dg, 0.03); }
+/**
+ * n 个磨砂样本里第 i 个看向地面点的方向。倒影随视点走，比地面本身移动得快或慢；若整个子帧只用一个视点，
+ * 积水里车灯的倒影每个子帧错开两三个像素，累积出来是一截梯子。把样本均匀铺在时间片里，拖影就连续了。
+ */
+vec3 viewAt(vec3 P, int i, int n) {
+  return normalize(uEye + uEyeV * ((float(i) + ign(gl_FragCoord.xy, 47.0)) / float(n) - 0.5) - P);
+}
+/** P 地面点，V 指向视点，n 微表面法线，s 由 mirDist 给出 */
+vec4 mirror(vec3 P, vec3 V, vec3 n, float s) {
   vec3 R = reflect(-V, n);
   R.y = abs(R.y) + 0.004;
   return mirAt(P + normalize(R) * s);
@@ -175,16 +179,19 @@ void main() {
   vec2 swell = vec2(vnoise(p * 2.3 + uTime * 0.6), vnoise(p * 2.3 + 40.0 - uTime * 0.5)) - 0.5;
 
   // 干湿两层的微表面：积水近乎镜面，湿沥青拉出长条倒影
-  float rough = mix(mix(0.115, 0.06, damp), 0.012, pud);
-  vec2 bump = mix((vec2(fine, grit) - 0.5) * 0.10 * detail, swell * 0.014 + rp * 0.085, pud);
+  // 涟漪的坡度在一个像素里就能从正翻到负：把跨过的那一段并进粗糙度，否则车灯的倒影在里面忽隐忽现，累积成一截梯子
+  vec2 wave = swell * 0.014 + rp * 0.085, wx = dFdx(wave), wy = dFdy(wave);
+  float still = min(sqrt(0.012 * 0.012 + 1.1 * (dot(wx, wx) + dot(wy, wy))), 0.12);
+  float rough = mix(mix(0.115, 0.06, damp), still, pud);
+  vec2 bump = mix((vec2(fine, grit) - 0.5) * 0.10 * detail, wave, pud);
 
   vec3 refl = vec3(0.0);
-  for (int i = 0; i < 2; i++) {
-    vec2 sl = bump + slope2(gl_FragCoord.xy, 11.0 + float(i) * 5.0, rough);
-    vec4 m = mirror(vP, V, normalize(vec3(sl.x, 1.0, sl.y)), dist);
-    refl += min(m.rgb, vec3(14.0));
+  float hit = mirDist(vP, V, dist);
+  for (int i = 0; i < 6; i++) {
+    vec2 sl = bump + slope2n(gl_FragCoord.xy, 11.0, i, 6, rough);
+    refl += min(mirror(vP, viewAt(vP, i, 6), normalize(vec3(sl.x, 1.0, sl.y)), hit).rgb, vec3(14.0));
   }
-  refl *= 0.5;
+  refl /= 6.0;
   refl *= mix(1.0, uWet, smoothstep(0.05, 0.9, max(refl.r, max(refl.g, refl.b))));
   vec3 N = normalize(vec3(bump.x, 1.0, bump.y));
   float nv = max(dot(N, V), 0.0);

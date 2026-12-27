@@ -62,11 +62,16 @@ void main() {
     float wet, road;
     vec3 col = streets(vP, V, px, pw, wet, road);
     // 湿沥青朝镜头方向粗、横向细：霓虹和窗灯的倒影被抻成一道道竖条
-    vec2 g2 = slope2(gl_FragCoord.xy, 11.0, 1.0), e = normalize(V.xz + 1.0e-4);
-    vec2 sl = e * g2.x * 0.13 + vec2(-e.y, e.x) * g2.y * 0.028;
-    vec4 m = mirror(vP, V, normalize(vec3(sl.x, 1.0, sl.y)), dist);
+    vec2 e = normalize(V.xz + 1.0e-4);
+    vec3 m = vec3(0.0);
+    float hit = mirDist(vP, V, dist);
+    for (int i = 0; i < 4; i++) {
+      vec2 g2 = slope2n(gl_FragCoord.xy, 11.0, i, 4, 1.0);
+      vec2 sl = e * g2.x * 0.13 + vec2(-e.y, e.x) * g2.y * 0.028;
+      m += min(mirror(vP, viewAt(vP, i, 4), normalize(vec3(sl.x, 1.0, sl.y)), hit).rgb, vec3(16.0));
+    }
     float F = 0.03 + 0.97 * pow(1.0 - max(V.y, 0.0), 4.6);
-    col += min(m.rgb, vec3(16.0)) * F * wet;
+    col += m * 0.25 * F * wet;
     oC = vec4(col, 0.6);
     oG = vec4(octEnc(vec3(0.0, 1.0, 0.0)), dist, 0.25);
     return;
@@ -93,12 +98,12 @@ void main() {
 
   vec3 refl = vec3(0.0);
   float rough = sqrt(var + 0.0011);
-  for (int i = 0; i < 3; i++) {
-    vec2 sl = n + slope2(gl_FragCoord.xy, 11.0 + float(i) * 5.0, rough);
-    vec3 m = normalize(vec3(sl.x, 1.0, sl.y));
-    refl += min(mirror(vP, V, m, dist).rgb, vec3(18.0));
+  float hit = mirDist(vP, V, dist);
+  for (int i = 0; i < 7; i++) {
+    vec2 sl = n + slope2n(gl_FragCoord.xy, 11.0, i, 7, rough);
+    refl += min(mirror(vP, viewAt(vP, i, 7), normalize(vec3(sl.x, 1.0, sl.y)), hit).rgb, vec3(18.0));
   }
-  refl /= 3.0;
+  refl /= 7.0;
   vec3 N = normalize(vec3(n.x, 1.0, n.y));
   float F = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
   // 粗糙海面在掠射角的菲涅耳会被浪坡压低

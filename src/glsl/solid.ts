@@ -113,6 +113,15 @@ vec3 roomHit(vec2 q, vec3 d, vec3 half3, out int face) {
   face = t == tz ? 2 : (t == tx ? 0 : 1);
   return vec3(q, 0.0) + rd * t;
 }
+/**
+ * 天花上的灯。镜头几乎与天花齐平时，一个像素能跨过天花上的好几米，只取一点就会碎成一排亮点：
+ * 把像素盖住的那一段（高 px 米）切成 8 份，返回第 i 份落在天花的哪儿（x, z）；z 分量为 0 表示没落在天花上
+ */
+vec3 ceilAt(vec2 p, vec3 d, vec3 half3, float px, int i) {
+  float y = p.y + px * ((float(i) + 0.5) / 8.0 - 0.5), t = (half3.y - y) / max(d.y, 1.0e-4);
+  vec2 q = vec2(p.x + d.x * t, d.z * t);
+  return vec3(q, step(1.0e-4, d.y) * step(y, half3.y) * step(q.y, 2.0 * half3.z) * step(abs(q.x), half3.x));
+}
 `;
 
 const CANYON = /* glsl */ `
@@ -137,8 +146,9 @@ vec3 panelN(vec3 N, float k) {
 `;
 
 const HOME = /* glsl */ `
-/** 亮着灯的一间屋：吸顶灯、后墙家具剪影、半拉的窗帘。p 窗面坐标（米，窗心为原点），u 归一化到 0–1 */
-vec3 homeRoom(vec2 p, vec2 u, vec3 d, float seed, vec3 lamp) {
+uniform float uPix;
+/** 亮着灯的一间屋：吸顶灯、后墙家具剪影、半拉的窗帘。p 窗面坐标（米，窗心为原点），u 归一化到 0–1，px 一个像素盖住窗面多高 */
+vec3 homeRoom(vec2 p, vec2 u, vec3 d, float seed, vec3 lamp, float px) {
   int face;
   vec3 h = vec3(1.7, 1.35, 1.5);
   vec3 q = roomHit(p, d, h, face);
@@ -155,7 +165,12 @@ vec3 homeRoom(vec2 p, vec2 u, vec3 d, float seed, vec3 lamp) {
   }
   vec3 room = lamp * wall * fall * occ * 1.5;
   // 吸顶灯本体
-  if (face == 1 && q.y > 0.0) room += lamp * 4.5 * smoothstep(0.34, 0.26, length((q - lampP).xz * vec2(0.6, 1.0)));
+  float on = 0.0;
+  for (int i = 0; i < 8; i++) {
+    vec3 k = ceilAt(p, d, h, px, i);
+    on += k.z * smoothstep(0.34, 0.26, length((k.xy - lampP.xz) * vec2(0.6, 1.0)));
+  }
+  room += lamp * 4.5 * on / 8.0;
   // 窗帘：半透明、有褶
   float side = h1(seed + 7.0);
   float cw = mix(0.12, 0.92, h1(seed + 8.0));
@@ -174,8 +189,7 @@ float windowFrame(vec2 p, vec2 sz) {
 
 // ───────────────────────── 0：结构类 ─────────────────────────
 const STRUCT = /* glsl */ `
-${HOME}uniform float uPix;
-void main() {
+${HOME}void main() {
   int id = int(vDat.x + 0.5);
   vec3 N = normalize(vN);
   vec3 V = normalize(uEye - vP);
@@ -233,7 +247,7 @@ void main() {
       cc += body * lc * on * 0.55 * exp(-max(length(max(q, 0.0)), 0.0) * 3.4) * (1.0 + 1.2 * unit * smoothstep(-0.05, 0.21, ac.y));
       if (in1 > 0.0) {
         vec3 glass = envSpec(vP, reflect(-V, N), 0.12) * (0.10 + 0.95 * pow(1.0 - max(dot(N, V), 0.0), 5.0)) + vec3(0.004, 0.006, 0.008);
-        if (on > 0.5) glass = glass * 0.5 + homeRoom(p, u, tangentView(N, V), sd, lc * 1.25);
+        if (on > 0.5) glass = glass * 0.5 + homeRoom(p, u, tangentView(N, V), sd, lc * 1.25, dist * uPix * 1.5);
         float fr = smoothstep(-0.7 * px, 0.7 * px, windowFrame(p, sz));
         cc = mix(cc, mix(glass, shade(vP, N, V, vec3(0.16), 0.4, 0.06, 0.4) + lc * on * 0.05, fr), in1);
       }
@@ -316,7 +330,7 @@ ${HOME}void main() {
   vec3 col;
   float tone;
   if (lit > 0.01) {
-    vec3 room = homeRoom(p, u, tangentView(N, V), seed, vCol);
+    vec3 room = homeRoom(p, u, tangentView(N, V), seed, vCol, dist * uPix * 1.5);
     col = room * lit * 0.95 + refl * 0.5;
     tone = 0.72;
   } else {
@@ -396,9 +410,8 @@ void main() {
     il *= mix(1.0, 0.62, zf);
     if (face == 1) {
       if (q.y > 0.0) {
-        float strip = smoothstep(0.10, 0.07, abs(abs(q.x) - h.x * 0.42)) * smoothstep(0.02, 0.06, abs(fract(q.z * 0.62) - 0.5));
         vec2 t = abs(fract(q.xz / 0.6) - 0.5);
-        c = vec3(0.26) * (1.0 - 0.4 * smoothstep(0.46, 0.49, max(t.x, t.y))) + 7.0 * strip;
+        c = vec3(0.26) * (1.0 - 0.4 * smoothstep(0.46, 0.49, max(t.x, t.y)));
         il = 1.0;
       } else {
         vec2 t = floor(q.xz / 0.3);
@@ -429,6 +442,12 @@ void main() {
       } else c = shelf(s, seed, step(1.5, kind));
     }
     c *= warm * il * 1.35;
+    float lamp = 0.0;
+    for (int i = 0; i < 8; i++) {
+      vec3 k = ceilAt(p, d, h, dist * uPix * 1.5, i);
+      lamp += k.z * smoothstep(0.10, 0.07, abs(abs(k.x) - h.x * 0.42)) * smoothstep(0.02, 0.06, abs(fract(k.y * 0.62) - 0.5));
+    }
+    c += warm * 9.45 * lamp / 8.0;
     // 近景：玻璃柜台、店主与客人（按各自深度做视差）
     vec2 cs = p + d.xy / max(d.z, 0.16) * 0.55;
     float ch = -h.y + 0.96;
@@ -492,7 +511,7 @@ void main() {
     vec2 q0 = vec2(p.x - 20.0, p.y - 0.28);
     vec3 q = roomHit(q0, d, h, face);
     vec3 c = vCol * 0.62;
-    if (face == 1 && q.y > 0.0) c = vCol * (0.7 + 5.0 * smoothstep(0.09, 0.05, abs(abs(q.z - 1.2) - 0.55)));
+    if (face == 1 && q.y > 0.0) c = vCol * 0.7;
     else if (face == 2) {
       float wx = fract(q.x / pane);
       // 对面车窗外也是街：窗玻璃上透进一点霓虹；窗下的内墙在座椅阴影里
@@ -500,6 +519,12 @@ void main() {
       c = vCol * mix(0.10, 0.36, smoothstep(-0.95, 0.75, q.y));
       c = mix(c, out2, smoothstep(0.03, 0.06, min(wx, 1.0 - wx)) * smoothstep(-0.48, -0.43, q.y) * smoothstep(0.53, 0.48, q.y));
     } else if (face == 1) c = vec3(0.05, 0.05, 0.06);
+    float lamp = 0.0;
+    for (int i = 0; i < 8; i++) {
+      vec3 k = ceilAt(q0, d, h, dist * uPix * 1.5, i);
+      lamp += k.z * smoothstep(0.09, 0.05, abs(abs(k.y - 1.2) - 0.55));
+    }
+    c += vCol * 5.0 * lamp / 8.0;
     // 两排座椅（按深度分层，做出视差）
     for (int i = 0; i < 2; i++) {
       float z = i == 0 ? 0.42 : 1.7;

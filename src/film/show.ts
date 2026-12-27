@@ -70,6 +70,12 @@ export const WAVE_SPEED = 1150;
 export const WAVE_CORE = 42;
 /** t 时刻已经起步的最后一道光波，-1 表示还没有 */
 export const waveIndex = (t: number): number => WAVES.reduce((n, x, i) => (x <= t ? i : n), -1);
+/**
+ * 全曲最重一击（第 10.5 拍）：镜头侧身穿过双塔的一刻，光从夹缝向四面推开。
+ * 半径 SURGE_CORE 米以内当场洗亮，再以 SURGE_SPEED 一路推到海边。
+ */
+export const SURGE_SPEED = 1400;
+export const SURGE_CORE = 110;
 /** 每道光波的强度：整拍重、反拍轻，最后一击最重 */
 export const waveGain = (i: number): number => (i < 0 ? 0 : i === 6 ? 1.3 : i === 7 ? 0.75 : i % 2 ? 0.8 : 1);
 

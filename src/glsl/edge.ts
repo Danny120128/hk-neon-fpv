@@ -26,6 +26,7 @@ in vec2 aM;           // 动态模式、是否保底一像素宽
 uniform mat4 modelMatrix;
 uniform mat4 uVP0;    // 本子帧时间片起、止时刻的相机
 uniform mat4 uVP1;
+uniform vec2 uAA;
 uniform vec4 uFogA;
 uniform vec4 uFogB;
 uniform float uFogK;
@@ -74,8 +75,9 @@ void main() {
   if (u1 - u0 < 1.0e-4) return;
   vec2 hr = uRes * 0.5;
   vec4 A0 = mix(a0, b0, u0), B0 = mix(a0, b0, u1), A1 = mix(a1, b1, u0), B1 = mix(a1, b1, u1);
-  vS0 = vec4(A0.xy / A0.w * hr, B0.xy / B0.w * hr);
-  vS1 = vec4(A1.xy / A1.w * hr, B1.xy / B1.w * hr);
+  // 抗锯齿由片元里的积分负责；子帧的抖动要扣掉，不然相邻两段光带首尾对不齐
+  vS0 = vec4(A0.xy / A0.w * hr, B0.xy / B0.w * hr) - uAA.xyxy;
+  vS1 = vec4(A1.xy / A1.w * hr, B1.xy / B1.w * hr) - uAA.xyxy;
   vW = 1.0 / vec4(A0.w, B0.w, A1.w, B1.w);
   vP0 = mix(pa.xyz, pb.xyz, u0);
   vP1 = mix(pa.xyz, pb.xyz, u1);
@@ -130,11 +132,11 @@ void main() {
   x = clamp(x / L, 0.0, 1.0);
   float wa = mix(vW.x, vW.z, s), wb = mix(vW.y, vW.w, s), iw = mix(wa, wb, x), u = x * wb / iw;
   float hw = max(0.92 * vK.x * iw / uPix, vK.w);
-  // 横向：灯管 [-hw, hw] 与"扫过的路程 + 一个像素"重叠了多少
-  float c = 0.5 * (d0 + d1), h = 0.5 * abs(d1 - d0) + 0.5;
-  float cover = (clamp(c + h, -hw, hw) - clamp(c - h, -hw, hw)) / (2.0 * h) * along;
+  // 横向：灯管走过 d0→d1 这段路，在一个像素里平均留下多少光
+  float c = 0.5 * (d0 + d1) / hw, h = 0.5 * abs(d1 - d0) / hw, b = 0.5 / hw;
+  float cover = min(sweepBox(c, h, b), 1.0) * along;
   if (cover <= 0.0) discard;
-  float core = sweep(c / hw, h / hw) * along;
+  float core = sweep(c, h, b) * along;
 
   // 遮挡看的是灯管自己此刻在哪儿，不是这个像素：贴着楼角的灯横扫过墙面时，墙并没有挡住它。
   // 灯管半嵌在铝槽里，要拿它朝着镜头的那一面去比；顺着灯管看过去时，这一面比轴线近得多。轴线和两侧边缘有一处露得出来就算看得见

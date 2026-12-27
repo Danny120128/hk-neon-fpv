@@ -66,6 +66,8 @@ uniform mat4 uInvVP;
 uniform mat4 uVP;
 uniform mat4 uVP0;        // 本子帧时间片起、止时刻的相机
 uniform mat4 uVP1;
+uniform vec2 uAA;         // 本子帧的抗锯齿抖动（像素）
+uniform float uSubs;      // 整次曝光分成多少个子帧
 uniform vec2 uRes;
 uniform float uDraw;      // 开场起稿进度 0..1
 uniform float uBoil;      // 线条抖动的离散步
@@ -100,6 +102,7 @@ vec3 rayAt(vec2 uv) {
  * 位移永远不超过一个子帧间距，累积后光轨是连续的。
  */
 vec2 snap(vec2 q) { return (floor(clamp(q, vec2(0.0), vec2(0.99999)) * uRes) + 0.5) / uRes; }
+vec2 gR, gT; // 画面速度 = gR + gT / 深度
 vec2 slice(vec2 uv, float j, out vec2 v) {
   vec3 d = rayAt(uv);
   vec4 a = uVP0 * vec4(d, 0.0), b = uVP1 * vec4(d, 0.0);
@@ -110,6 +113,8 @@ vec2 slice(vec2 uv, float j, out vec2 v) {
   vec2 vT = ((b.xy / b.w - a.xy / a.w) * 0.5 - vR) * 4.0;
   float z = textureLod(tG, uv, 0.0).z;
   v = vR + vT / z;
+  gR = vR;
+  gT = vT;
   if (length((abs(vR) + abs(vT) * 1.25) * uRes) < 0.6) return uv;
   for (int k = 0; k < 7; k++) {
     float w = 1.25 * (1.0 - float(k) / 7.0);
@@ -152,19 +157,57 @@ float hatch(vec2 q, float tone, float pitch, float pxm) {
   }
   return ink;
 }
-float edges(vec2 uv, float r) {
+/**
+ * 轮廓线只画在近的那个面自己身上（往里两个半径宽），远的那一侧不响应：线归谁，就跟着谁的速度走。
+ * 返回 x 线的浓度  y 它所在的面的 1/距离。
+ */
+vec2 edges(vec2 uv, float r) {
   vec2 e = r / uRes;
   vec4 c = textureLod(tG, uv, 0.0);
   vec4 a = textureLod(tG, uv + vec2(e.x, 0.0), 0.0), b = textureLod(tG, uv - vec2(e.x, 0.0), 0.0);
   vec4 d = textureLod(tG, uv + vec2(0.0, e.y), 0.0), g = textureLod(tG, uv - vec2(0.0, e.y), 0.0);
-  float ic = 1.0 / c.z;
-  // 平面在 1/距离 空间是线性的，所以二阶差分只对真正的轮廓有响应
-  float lap = (abs(1.0 / a.z + 1.0 / b.z - 2.0 * ic) + abs(1.0 / d.z + 1.0 / g.z - 2.0 * ic)) / ic;
-  vec3 n = octDec(c.xy);
-  float dn = 2.0 - dot(octDec(a.xy), octDec(b.xy)) - dot(octDec(d.xy), octDec(g.xy));
-  float t = abs(textureLod(tC, uv + vec2(e.x, 0.0), 0.0).a - textureLod(tC, uv - vec2(e.x, 0.0), 0.0).a)
-          + abs(textureLod(tC, uv + vec2(0.0, e.y), 0.0).a - textureLod(tC, uv - vec2(0.0, e.y), 0.0).a);
-  return sat(max(smoothstep(0.035, 0.22, lap), max(smoothstep(0.25, 0.9, dn), 0.75 * smoothstep(0.16, 0.6, t))));
+  // 平面在 1/距离 空间是线性的，所以二阶差分只对真正的轮廓有响应：站在近侧为负，站在远侧为正
+  vec2 l1 = vec2(1.0 / a.z + 1.0 / b.z, 1.0 / d.z + 1.0 / g.z) * c.z - 2.0;
+  vec2 l2 = vec2(1.0 / textureLod(tG, uv + vec2(e.x * 2.0, 0.0), 0.0).z + 1.0 / textureLod(tG, uv - vec2(e.x * 2.0, 0.0), 0.0).z,
+                 1.0 / textureLod(tG, uv + vec2(0.0, e.y * 2.0), 0.0).z + 1.0 / textureLod(tG, uv - vec2(0.0, e.y * 2.0), 0.0).z) * c.z - 2.0;
+  float lap = dot(max(-min(l1, l2), 0.0), vec2(1.0));
+  vec2 own = 1.0 - smoothstep(vec2(0.02), vec2(0.07), l1);
+  float dn = dot(1.0 - vec2(dot(octDec(a.xy), octDec(b.xy)), dot(octDec(d.xy), octDec(g.xy))), own);
+  float t = dot(abs(vec2(textureLod(tC, uv + vec2(e.x, 0.0), 0.0).a - textureLod(tC, uv - vec2(e.x, 0.0), 0.0).a,
+                         textureLod(tC, uv + vec2(0.0, e.y), 0.0).a - textureLod(tC, uv - vec2(0.0, e.y), 0.0).a)), own);
+  return vec2(sat(max(smoothstep(0.035, 0.22, lap), max(smoothstep(0.25, 0.9, dn), 0.75 * smoothstep(0.16, 0.6, t)))), 1.0 / c.z);
+}
+/**
+ * 勾边在一个子帧时间片里的平均浓度。线只有一两个像素宽，每个子帧只看一处就会时有时无，累积出来不是网点就是一把竖梳子。
+ * 所以沿着去向逐像素走一遍，每个线像素按"它扫过这里花了多少时间"计权：先扣掉抗锯齿抖动还原真实位置，
+ * 再与前后两个子帧各搭接一半——抖动一正一负交替，搭接正好把它整除掉，加起来仍然铺满整次曝光。o 是手抖的偏移。
+ */
+float outline(vec2 o, float r) {
+  vec2 uv = vUv + o;
+  // 找附近跑得最快的面：近处的门框也许正从这个像素上掠过。找宽了没关系，够不着的那些权重是零
+  float w = 1.0 / textureLod(tG, uv, 0.0).z, path = length((gR + gT * w) * uRes);
+  if (length((abs(gR) + abs(gT) * 1.25) * uRes) > 0.6) {
+    for (int k = 0; k < 16; k++) {
+      float f = 1.0 - float(k / 2) / 8.0;
+      vec2 h = (gR + gT * 1.25 * f * f) * (k % 2 == 0 ? 1.0 : -1.0);
+      float wi = 1.0 / textureLod(tG, uv + h, 0.0).z, l = length((gR + gT * wi) * uRes);
+      if (l > path && length(h * uRes) < l + 4.0 * uPxScale) { path = l; w = wi; }
+    }
+  }
+  if (path < 0.05) return edges(uv, r).x;
+  vec2 v = (gR + gT * w) * uRes;
+  float mj = max(abs(v.x), abs(v.y));
+  float st = max(max(1.0, floor(uPxScale)), ceil(mj / 16.0)); // 步长：1080p 逐像素，4K 隔一个（线也宽一倍）
+  vec2 stp = v / mj * st / uRes;
+  float D = path / mj * st, e = 0.0;
+  float off = dot(uAA, v) / path * smoothstep(0.5, 1.5, path);
+  int n = int(ceil((path + abs(off)) / D - 0.5));
+  for (int i = -n; i <= n; i++) {
+    vec2 q = edges(uv + stp * float(i), r);
+    float l = 2.0 * max(length((gR + gT * q.y) * uRes), 1.0e-3), x = D * float(i) - off;
+    e += q.x * (clamp((x + 0.5 * D) / l, -0.5, 0.5) - clamp((x - 0.5 * D) / l, -0.5, 0.5));
+  }
+  return e;
 }
 
 vec3 paperColor(vec2 px, float shade) {
@@ -209,10 +252,8 @@ vec3 sketch(vec2 uv, vec4 c, vec4 g, vec3 P, vec3 N, float dist, bool isSky, out
 
   vec2 wob = vec2(vnoise(px * 0.021 + uBoil * 7.31), vnoise(px * 0.021 + 90.0 - uBoil * 3.77)) - 0.5;
   vec2 wo2 = vec2(vnoise(px * 0.034 + 31.0 + uBoil * 5.1), vnoise(px * 0.034 + 60.0 + uBoil * 9.3)) - 0.5;
-  float s = uPxScale;
-  float e1 = edges(uv + wob * 3.4 * s / uRes, 1.05 * s);
-  float e2 = edges(uv + (wo2 * 6.5 + vec2(0.8, -0.5)) * s / uRes, 0.8 * s);
-  line = max(e1 * (0.74 + 0.4 * vnoise(px * 0.03 + 11.0)), e2 * 0.42 * step(0.42, vnoise(px * 0.012 + uBoil)));
+  line = outline(wob * 3.4 * uPxScale / uRes, 1.05 * uPxScale) * (0.74 + 0.4 * vnoise(px * 0.03 + 11.0));
+  if (vnoise(px * 0.012 + uBoil) >= 0.42) line = max(line, 0.42 * outline((wo2 * 6.5 + vec2(0.8, -0.5)) * uPxScale / uRes, 0.8 * uPxScale));
   line *= mix(1.0, 0.30, air);
 
   vec3 paper = paperColor(px, 0.5 + 0.5 * smoothstep(0.9, 0.2, rad));
@@ -270,35 +311,121 @@ float sweepStep(float a, float b, float s) {
   return abs(d) < 0.02 * s ? smoothstep(-s, s, 0.5 * (a + b)) : (stepArea(a, s) - stepArea(b, s)) / d;
 }
 
+/** 几何缓冲里 q 处的 1/深度（沿光轴量）：平面在画面上是它的一次函数 */
+float invDepth(vec2 q) { return 1.0 / (textureLod(tG, q, 0.0).z * dot(vec3(uVP[0].w, uVP[1].w, uVP[2].w), rayAt(q))); }
+/** 沿 e 走一个像素，1/深度 变多少。在居中、朝前、朝后三组邻点里挑排得最直的一组；细管子、断口哪组都不直，就当它不变 */
+float slopeAt(vec2 q, vec2 e, float i0) {
+  float p1 = invDepth(q + e), m1 = invDepth(q - e);
+  float cc = abs(p1 + m1 - 2.0 * i0), cp = abs(invDepth(q + 2.0 * e) + i0 - 2.0 * p1), cm = abs(invDepth(q - 2.0 * e) + i0 - 2.0 * m1);
+  if (min(cc, min(cp, cm)) > 1.0e-4 * i0) return 0.0;
+  return cc <= min(cp, cm) ? 0.5 * (p1 - m1) : (cp < cm ? p1 - i0 : i0 - m1);
+}
+vec3 gFace; // x = 1/深度，yz = 它沿画面横、竖方向的坡度（每像素）
+/**
+ * 画面上 q 处的视线落在 uv 处那块表面的哪里。沿着墙面、地面走，而不是绕着镜头走：巷子里几乎都是掠射面，同样一个像素要多跨好几倍的距离。
+ * 坡度从几何缓冲的邻点量，不用法线：卷闸的波纹、圆管的侧面会把法线带偏，落点能差出好几米。天空按 wd 半径的球面算。
+ */
+vec3 sameFace(vec2 q, vec2 uv, float wd, bool isSky) {
+  vec3 d = rayAt(q);
+  float k = max((gFace.x + dot(gFace.yz, (q - uv) * uRes)) * dot(vec3(uVP[0].w, uVP[1].w, uVP[2].w), d), 1.0e-6);
+  return uEye + d * (isSky ? wd : clamp(1.0 / k, 0.5 * wd, 2.0 * wd));
+}
+/** 积分窗口的半宽（像素）。走得慢时一个时间片还不到一个像素，就放宽到前后几个子帧：相当于快门开合各带一小段斜坡，最多让拖影两端多软两三个像素 */
+float reachOf(float p) { return p * clamp(floor(2.6 * uPxScale / max(p, 1.0e-4)), 1.0, max(1.0, floor(0.2 * uSubs))); }
+
 void main() {
   vec2 vel;
   float jit = ign(gl_FragCoord.xy, 31.0);
   vec2 uv = slice(vUv, jit - 0.5, vel);
-  vec4 c = textureLod(tC, uv, 0.0);
-  vec4 g = textureLod(tG, uv, 0.0);
-  // 这个像素在时间片里扫过的那一小段路，逐像素都取到：只取三四处的话，一两个像素宽的窗框、灯线会时有时无，拖影里织出一层布纹
-  float path = length(vel * uRes);
-  if (path > 1.0) {
-    int taps = int(min(ceil(path), 16.0 * max(uPxScale, 0.5)));
-    float n = 1.0;
-    // 从命中的那一刻往两头走，深度逐步接得上才算同一表面：掠射的墙面一路缓缓变深，楼与天空之间才是断口
-    for (int e = -1; e < 2; e += 2) {
-      float z = g.z;
-      for (int k = 1; k < taps; k++) {
-        float s = jit + float(e * k) / float(taps);
-        if (s < 0.0 || s >= 1.0) break;
-        vec2 q = snap(vUv - vel * (s - 0.5));
-        float zq = textureLod(tG, q, 0.0).z;
-        if (abs(zq - z) > z * 0.05) continue;
-        c += textureLod(tC, q, 0.0);
-        n += 1.0;
-        z = zq;
+  // same 命中的表面占多少时间，skyW 天空占多少，other 其余表面按时间占比加起来的颜色
+  float same = 1.0, skyW = 0.0;
+  vec4 other = vec4(0.0);
+
+  // 附近跑得最快的面一个时间片只走一像素上下：细亮边、细管子每个子帧只碰巧落中几个点，累积成一片网屏。
+  // 这时不抽随机时刻，直接在去向上逐像素积分：前景按"它从这里扫过花了多少时间"计权，挡不住的部分由同一表面和露出来的后景分
+  vec4 g = textureLod(tG, vUv, 0.0), c;
+  vec2 e2 = 2.0 * uPxScale / uRes;
+  float zn = min(g.z, min(min(textureLod(tG, vUv + vec2(e2.x, 0.0), 0.0).z, textureLod(tG, vUv - vec2(e2.x, 0.0), 0.0).z),
+                          min(textureLod(tG, vUv + vec2(0.0, e2.y), 0.0).z, textureLod(tG, vUv - vec2(0.0, e2.y), 0.0).z)));
+  vec2 vn = (gR + gT / zn) * uRes;
+  float pn = length(vn), rn = reachOf(pn);
+  if (pn < 1.5 * max(uPxScale, 1.0)) {
+    uv = vUv;
+    vel = gR + gT / g.z;
+    c = textureLod(tC, uv, 0.0);
+    if (rn > 0.3) {
+      vec2 stp = vn / max(abs(vn.x), abs(vn.y));
+      float D = length(stp), off = dot(uAA, vn) / pn, r0 = max(reachOf(length(vel * uRes)), 0.25), W = 0.0, wF = 0.0, wB = 0.0, wS = 0.0;
+      vec4 sum = vec4(0.0), front = vec4(0.0), back = vec4(0.0);
+      int n = int(ceil((rn + abs(off)) / D + 0.5));
+      for (int i = -n; i <= n; i++) {
+        vec2 q = snap(vUv + stp * float(i) / uRes);
+        float zq = textureLod(tG, q, 0.0).z, x = D * float(i) - off;
+        vec4 cq = textureLod(tC, q, 0.0);
+        if (zq < g.z * 0.95) {
+          float r = max(reachOf(length((gR + gT / zq) * uRes)), 0.25);
+          float w = max(min(x + 0.5 * D, r) - max(x - 0.5 * D, -r), 0.0) / (2.0 * r);
+          front += cq * w;
+          wF += w;
+          continue;
+        }
+        float w = max(min(x + 0.5 * D, r0) - max(x - 0.5 * D, -r0), 0.0);
+        if (zq < g.z * 1.05 || (g.z > 9.0e3 && zq > 9.0e3)) { sum += cq * w; W += w; }
+        else if (zq > 9.0e3) wS += w;
+        else { back += cq * w; wB += w; }
       }
+      float a = 1.0 / max(wF, 1.0), rest = (1.0 - min(wF, 1.0)) / max(W + wB + wS, 1.0e-4);
+      if (W > 0.0) c = sum / W;
+      same = W * rest;
+      skyW = wS * rest;
+      other = front * a + back * rest;
     }
-    c /= n;
+  } else {
+    c = textureLod(tC, uv, 0.0);
+    g = textureLod(tG, uv, 0.0);
+    // 走得快：沿这个时间片扫过的路逐像素走，每个像素按它停留的时长计权（权重的来历同 outline）。
+    // 若只取几个点平均，一两个像素宽的窗框、灯管算进一个点还是两个点差一倍，拖影里就织出一层布纹
+    float path = length(vel * uRes), reach = reachOf(path);
+    if (reach > 0.6 && g.z < 9.0e3) {
+      vec2 v = vel * uRes;
+      float mj = max(abs(v.x), abs(v.y));
+      float st = max(1.0, ceil(mj * reach / path / (20.0 * max(uPxScale, 0.5)))), D = path / mj * st;
+      float ph = st > 1.5 ? jit - 0.5 : 0.0, off = dot(uAA, v) / path - ph * D; // 步子跨过了像素，就让起点错开
+      vec2 stp = v / mj * st / uRes;
+      float i0 = round((0.5 - jit) * mj / st - ph), W = 0.0;
+      vec4 sum = vec4(0.0);
+      // 从命中的那一刻往两头走，深度逐步接得上才算同一表面：掠射的墙面一路缓缓变深，楼与天空之间才是断口
+      for (int e = -1; e < 2; e += 2) {
+        float z = g.z;
+        for (int k = e < 0 ? 0 : 1; k < 64; k++) {
+          float i = i0 + float(e * k), x = D * i - off;
+          if (abs(x) >= reach + 0.5 * D) break;
+          vec2 q = snap(vUv + stp * (i + ph));
+          float zq = textureLod(tG, q, 0.0).z;
+          if (abs(zq - z) > z * 0.05) continue;
+          float w = min(x + 0.5 * D, reach) - max(x - 0.5 * D, -reach);
+          sum += textureLod(tC, q, 0.0) * w;
+          W += w;
+          z = zq;
+        }
+      }
+      if (W > 0.0) c = sum / W;
+    }
+    // 轮廓从这个像素上扫过时，前后两个面各占一段时间：在时间片里再错开看两个时刻，看到别的面就按时间占比掺进来
+    for (int k = 1; k < 3; k++) {
+      vec2 vk, qk = slice(vUv, fract(jit + float(k) / 3.0) - 0.5, vk);
+      float zk = textureLod(tG, qk, 0.0).z;
+      if (abs(zk - g.z) < g.z * 0.05) same += 1.0;
+      else if (zk > 9.0e3) skyW += 1.0;
+      else other += textureLod(tC, qk, 0.0);
+    }
+    same /= 3.0;
+    skyW /= 3.0;
+    other /= 3.0;
   }
   vec3 dir = rayAt(uv);
   bool isSky = g.z > 9.0e3;
+  if (!isSky && skyW < 0.99) c.a = (c.a * same + other.a) / (1.0 - skyW);
   float dist = isSky ? 9.0e3 : g.z;
   // 天空没有深度：按 26m 处的球面参与波前，城市上空会跟着巷子一起被点燃
   float wd = isSky ? 26.0 : dist;
@@ -307,24 +434,65 @@ void main() {
 
   bool full = uWave.w > 400.0, none = uWave.w < 0.0;
   vec3 aux = vec3(0.0), ax2 = vec3(0.0);
-  float m = full ? 400.0 : (none ? -400.0 : frontField(P, aux));
+  // 抗锯齿抖动是整幅画面一起挪的，上面抽到的时刻又带着随机数的花纹：前沿场若跟着它们取值，相邻子帧的首尾就对不齐，
+  // 火边里会叠出两三个像素一格的细网纹。所以扣掉抖动，直接在时间片的起、止两刻取值——上一片的终点正好是下一片的起点。
+  // 近处的墙面和地面一片就走过好几个像素，比火舌最细的纹理还长：再分成几段，段段相接，中间的细节才不会漏掉
+  vec2 un = vUv + uAA / uRes;
+  float m = full ? 400.0 : (none ? -400.0 : frontCoarse(P));
   float px = wd * uPix * uPxScale; // 1080p 的一个像素盖住多少米：火边的粗细按它算，4K 只是更锐，不会更细
-  float ma = m, mb = m, m1 = m;    // 时间片起、止时刻的前沿场
-  bool front = !full && !none && abs(m) < 4.2;
+  float fw = 0.016 + px * 0.9, fs = 0.03 + px * 0.7;
+  float cover = step(0.0, m);
+  bool front = abs(m) < 4.2;       // 离边界远的地方不必算细节
+  vec3 lines = vec3(0.0);          // 主边：余光、白热的芯、外圈的余温
+  vec2 threads = vec2(0.0);        // 抢在前面的两缕火丝
+  const vec2 LEAD = vec2(0.30, 0.85), SWAY = vec2(0.62, 0.95);
   if (front) {
-    // 沿着同一块墙面、地面走，而不是绕着镜头走：巷子里几乎都是掠射面，同样一个像素要多跨好几倍的距离
-    vec3 d1 = rayAt(uv + vel);
-    float t1 = isSky ? wd : clamp(dot(P - uEye, N) / min(dot(d1, N), -1.0e-3), 0.5 * wd, 2.0 * wd);
-    m1 = frontField(uEye + d1 * t1, ax2);
-    ma = m + (m1 - m) * jit - 0.5 * uWaveV;
-    mb = ma - (m1 - m) + uWaveV;
+    if (!isSky) {
+      gFace.x = invDepth(uv);
+      gFace.yz = vec2(slopeAt(uv, vec2(1.0 / uRes.x, 0.0), gFace.x), slopeAt(uv, vec2(0.0, 1.0 / uRes.y), gFace.x));
+    }
+    // 往右、往上各走一个像素（4K 按 1080p 的像素算）：揉过的坐标走多远（foot），主边和两缕火丝的场各变多少（gd）
+    vec2 e1 = max(uPxScale, 1.0) / uRes;
+    vec3 C = sameFace(un, uv, wd, isSky), X = sameFace(un + vec2(e1.x, 0.0), uv, wd, isSky), Y = sameFace(un + vec2(0.0, e1.y), uv, wd, isSky);
+    vec3 wc, wx, wy, qc = frontWarp(C, wc), qx = frontWarp(X, wx), qy = frontWarp(Y, wy), ac, bx, by;
+    float foot = max(length(qx - qc), length(qy - qc)), mc = frontAt(C, qc, wc, foot, ac);
+    vec3 dx = vec3(frontAt(X, qx, wx, foot, bx) - mc), dy = vec3(frontAt(Y, qy, wy, foot, by) - mc);
+    dx.yz += SWAY * (bx - ac).xy;
+    dy.yz += SWAY * (by - ac).xy;
+    vec3 gd = 0.5 * (dx * dx + dy * dy);
+    // 线折得比一个像素还细时，画面上只剩一串网点。所以给线宽按场的坡度设下限，变宽多少就压暗多少，总亮度不变
+    vec3 w0 = vec3(fw, 0.33 * fw, 0.10 + px), w = sqrt(w0 * w0 + gd.x);
+    vec2 t0 = vec2(0.62 * fw), tw = sqrt(t0 * t0 + gd.yz);
+    fs = sqrt(fs * fs + gd.x);
+    m = frontField(sameFace(un + 0.5 * vel, uv, wd, isSky), foot, aux);
+    float n = clamp(ceil(length(vel * uRes) / (1.6 * uPxScale)), 1.0, 5.0), a = m - 0.5 * uWaveV, mean = 0.5 * m;
+    vec2 fa = a + LEAD + SWAY * aux.xy;
+    vec3 sum = 0.5 * aux;
+    cover = 0.0;
+    for (float k = 1.0; k <= n; k++) {
+      float f = k / n, e = frontField(sameFace(un + (0.5 - f) * vel, uv, wd, isSky), foot, ax2), h = k < n ? 1.0 : 0.5;
+      mean += e * h;
+      sum += ax2 * h;
+      float b = e + (f - 0.5) * uWaveV;
+      vec2 fb = b + LEAD + SWAY * ax2.xy;
+      cover += sweepStep(a, b, fs);
+      lines += vec3(sweepLine(a, b, w.x), sweepLine(a, b, w.y), sweepLine(a, b, w.z));
+      threads += vec2(sweepLine(fa.x, fb.x, tw.x), sweepLine(fa.y, fb.y, tw.y));
+      a = b;
+      fa = fb;
+    }
+    cover /= n;
+    lines *= w0 / w / n;
+    threads *= t0 / tw / n;
+    m = mean / n;
+    aux = sum / n;
   }
-  float cover = full ? 1.0 : (none ? 0.0 : sweepStep(ma, mb, 0.03 + px * 0.7));
 
   // ───────── 彩色世界 ─────────
   vec3 col = vec3(0.0);
   if (cover > 0.0) {
-    col = isSky ? sky(dir, uEye) : c.rgb;
+    col = (isSky ? sky(dir, uEye) : c.rgb) * same + other.rgb;
+    if (skyW > 0.0) col += sky(dir, uEye) * skyW;
     if (!isSky) {
       // 屏幕空间环境光遮蔽：每个子帧换一组方向，累积后等效上百次采样
       float occ = 0.0;
@@ -532,15 +700,11 @@ void main() {
       // 亮度沿着边缓慢起伏，像火舌在喘；起伏来自与前沿同源的噪声，和轮廓一起连续变化
       float heat = 0.35 + 1.3 * smoothstep(-0.55, 0.75, aux.z);
       // 一线白热 + 窄窄的一圈余温。亮度给在线上，不给在雾里，所以边缘锐利而不糊
-      float w = 0.016 + px * 0.9;
-      float line = sweepLine(ma, mb, w), white = sweepLine(ma, mb, 0.33 * w), warm = sweepLine(ma, mb, 0.10 + px);
-      rim += (hot * line * 7.0 + core * white * 11.0) * heat + hot * warm * 1.5 * heat;
+      rim += (hot * lines.x * 7.0 + core * lines.y * 11.0) * heat + hot * lines.z * 1.5 * heat;
       // 圈外：纸面先被烤焦，再有两缕更细的火丝抢在前面，和主边时而缠上、时而分开
       if (m < 0.6) {
         for (int k = 0; k < 2; k++) {
-          float off = k == 0 ? 0.30 : 0.85, am = k == 0 ? 0.62 : 0.95;
-          float f0 = off + am * (k == 0 ? aux.x : aux.y), df = am * (k == 0 ? ax2.x - aux.x : ax2.y - aux.y);
-          float th = sweepLine(ma + f0 + df * jit, mb + f0 - df * (1.0 - jit), w * 0.62) * smoothstep(-2.6 + float(k), -0.15, m) * smoothstep(0.6, 0.1, m);
+          float th = (k == 0 ? threads.x : threads.y) * smoothstep(-2.6 + float(k), -0.15, m) * smoothstep(0.6, 0.1, m);
           rim += (hot * 4.6 + core * 2.2) * th * heat * (k == 0 ? 0.85 : 0.5);
           cover = max(cover, th * 0.6);
         }
@@ -551,7 +715,7 @@ void main() {
         float wet = exp(-m / 0.9);
         hdr = mix(hdr, hdr * (0.35 + 2.2 * pig) + pig * c.a * c.a * 0.42, wet * 0.8 * min(uShell, 1.0));
       }
-      cover = max(cover, line * 0.95);
+      cover = max(cover, lines.x * 0.95);
       rim *= uShell;
     }
     // 三维波壳：视线掠过球壳的地方卷着一层浓墨般的烟，本身很暗，只在脊线上透出火光

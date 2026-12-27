@@ -1,13 +1,14 @@
 /** 中环塔楼 / 轮廓灯 / 船帆。接在 solid.ts 的公共头之后使用。 */
-import {WAVE_CORE, WAVE_SPEED} from '../film/show';
+import {SURGE_CORE, SURGE_SPEED, WAVE_CORE, WAVE_SPEED} from '../film/show';
 
 export const CITY_HEAD = /* glsl */ `
-const float WAVE_SPEED = ${WAVE_SPEED.toFixed(1)}, WAVE_CORE = ${WAVE_CORE.toFixed(1)};
+const float WAVE_SPEED = ${WAVE_SPEED.toFixed(1)}, WAVE_CORE = ${WAVE_CORE.toFixed(1)}, SURGE_SPEED = ${SURGE_SPEED.toFixed(1)}, SURGE_CORE = ${SURGE_CORE.toFixed(1)};
 uniform vec4 uPulse;  // x 底鼓 y 拍掌 z 小节重拍 w 连续拍数
 uniform vec4 uIgn;    // 点亮波：起点 xyz + 半径
 uniform float uSince; // 距离上一次底鼓的秒数
 uniform vec4 uKow;    // 九龙：x 通电半径 y 天空辉光 z 探照灯
 uniform vec4 uSkyline; // 天际线光波：x 最近一个八分音的时刻 y 再上一个 z 序号 w 强度
+uniform vec4 uSurge;   // 双塔一击：起点 xyz + 已经过去的秒数，负数表示没有
 uniform float uPix;
 uniform float uPxScale;
 
@@ -16,7 +17,8 @@ float power(vec3 P, float seed) {
   // 第 4 小节第一拍：对岸从尖沙咀向两侧亮起
   if (P.z < -990.0 || P.x > 640.0) {
     float k = uKow.x - length(P.xz - vec2(-30.0, -1090.0)) - (h1(seed * 3.1) - 0.5) * 50.0;
-    return 0.10 + smoothstep(0.0, 16.0, k) * (0.90 + 0.75 * exp(-max(k, 0.0) / 90.0));
+    // 合闸瞬间冲过头，再落回常亮
+    return 0.10 + smoothstep(0.0, 16.0, k) * (0.90 + 0.75 * exp(-max(k, 0.0) / 90.0) + 0.70 * uPulse.z);
   }
   if (uIgn.w > 1500.0) return 1.0;
   float x = uIgn.w - distance(P, uIgn.xyz) - (h1(seed * 3.1) - 0.5) * 16.0;
@@ -41,6 +43,12 @@ vec3 skyline(float hub, float y, float H) {
     o += vec3(wash, blade, (wash + blade) * mod(uSkyline.z + float(i), 2.0)) * amp;
   }
   return vec3(o.xy, o.z / max(o.x + o.y, 1e-4));
+}
+/** 双塔一击：光从镜头穿过的夹缝推出来，走到哪栋哪栋就洗亮一下，随即熄下去 */
+float surge(vec3 P) {
+  if (uSurge.w < 0.0) return 0.0;
+  float d = distance(P, uSurge.xyz), a = uSurge.w - max(d - SURGE_CORE, 0.0) / SURGE_SPEED;
+  return a < 0.0 ? 0.0 : 0.50 * exp(-a / 0.15) * mix(1.0, 0.55, smoothstep(80.0, 420.0, d));
 }
 /** 光波的颜色：整拍香槟金、反拍冰蓝，都压得很淡 */
 vec3 waveTint(float k) { return mix(vec3(1.0, 0.72, 0.42), vec3(0.44, 0.74, 1.0), k); }
@@ -418,9 +426,10 @@ void main() {
     float on = step(0.52, h1(seed * 5.3 + 1.0));
     c += nc * exp(-up / (2.0 + Ht * 0.030)) * on * (0.22 + 0.34 * uPulse.y + 0.22 * uPulse.z) * pw * (0.35 + 0.65 * band(uv.x, 0.5, 1.1, footprint(tv).x));
   }
-  if (uSkyline.w > 0.0 && st != 9 && st != 17 && st != 18 && st != 11) {
-    // 天际线光波打在竖梃和隔几层一道的灯带上，玻璃里的灯只是跟着亮一下：是楼在发光，不是贴上去的色片
+  if ((uSkyline.w > 0.0 || uSurge.w >= 0.0) && st != 9 && st != 17 && st != 18 && st != 11) {
+    // 光波打在竖梃和隔几层一道的灯带上，玻璃里的灯只是跟着亮一下：是楼在发光，不是贴上去的色片
     vec3 wv = skyline(vHub, vP.y, Ht);
+    wv.x += surge(vP);
     if (wv.x + wv.y > 0.002) {
       vec2 fp = footprint(tv);
       float floors = band(uv.y, 0.42, 6.4, fp.y), mull = band(uv.x, 0.16, 1.35, fp.x);
@@ -444,7 +453,7 @@ float edgeLevel(vec3 P, int mode, float seed) {
   if (!((P.z < -500.0 && P.z > -990.0) || (P.y < 9.0 && P.z > -990.0 && P.x < 640.0 && mode != 5))) k *= power(P, seed);
   if (P.y > 9.0) {
     vec3 wv = skyline(P.x, P.y, 110.0);
-    k *= 1.0 + 1.1 * wv.x + 1.3 * wv.y;
+    k *= 1.0 + 1.1 * (wv.x + surge(P)) + 1.3 * wv.y;
   }
   return k * 1.15;
 }

@@ -18,8 +18,9 @@ vec3 sky(vec3 d, vec3 eye) {
     vec2 q = eye.xz + d.xz * k;
     float far = exp(-k * 0.00042);
     vec2 w = vec2(uSky.w * 5.0, uSky.w * 2.0);
-    float f = fbm2(q * 0.0042 + w * 0.0042);
-    float g = fbm2(q * 0.0135 + 7.0 - w * 0.006 + f * 1.4);
+    // 贴近地平线时，一个像素就跨过好几团云：先收掉小团，再收掉大团，换成平均值，远处只剩一层均匀的薄云
+    float f = mix(0.5, fbm2(q * 0.0042 + w * 0.0042), smoothstep(0.042, 0.110, d.y));
+    float g = mix(0.5, fbm2(q * 0.0135 + 7.0 - w * 0.006 + f * 1.4), smoothstep(0.050, 0.150, d.y));
     float dens = smoothstep(0.34, 0.78, f * 0.62 + g * 0.42);
     // 云体：靛蓝，靠厚薄分层
     vec3 body = mix(vec3(0.0050, 0.0110, 0.0420), vec3(0.0105, 0.0215, 0.0740), smoothstep(0.30, 0.70, g));

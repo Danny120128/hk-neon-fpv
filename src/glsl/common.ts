@@ -34,10 +34,15 @@ vec2 r2seq(vec2 p, float k) {
   return fract(vec2(blue(p, k * vec2(13.71, 7.37)), blue(p, k * vec2(5.31, 17.93) + 29.0)) + uSub * vec2(0.7548776662, 0.5698402910));
 }
 /** 二维高斯微表面斜率 */
-vec2 slope2(vec2 p, float k, float rough) {
-  vec2 u = r2seq(p, k);
+vec2 slopeOf(vec2 u, float rough) {
   float a = u.x * 2.0 * PI;
   return vec2(cos(a), sin(a)) * rough * sqrt(-log(1.0 - u.y * 0.985));
+}
+vec2 slope2(vec2 p, float k, float rough) { return slopeOf(r2seq(p, k), rough); }
+/** 每个子帧取 n 个样本时的第 i 个：各子帧接力走同一条序列，整次曝光的样本铺得最匀 */
+vec2 slope2n(vec2 p, float k, int i, int n, float rough) {
+  float j = mod(uSub * float(n) + float(i), 4096.0);
+  return slopeOf(fract(vec2(blue(p, k * vec2(13.71, 7.37)), blue(p, k * vec2(5.31, 17.93) + 29.0)) + j * vec2(0.7548776662, 0.5698402910)), rough);
 }
 
 float vnoise(vec2 x) {
@@ -146,4 +151,44 @@ float waveCoarse(vec3 P) {
 export const SWEEP = /* glsl */ `
 float cdf(float x) { x = clamp(x, -1.0, 1.0); return x - x * x * x / 3.0; }
 float sweep(float u, float h) { h = max(h, 0.01); return (cdf(u + h) - cdf(u - h)) / (2.0 * h); }
+/** 走过 2h 之后，再对宽 2b 的像素方格取平均。两次都是精确积分，相邻子帧拼起来不重叠也不留缝 */
+float cdf2(float x) { x = abs(x); return x < 1.0 ? x * x * (0.5 - x * x / 12.0) : x * 2.0 / 3.0 - 0.25; }
+float sweep(float u, float h, float b) {
+  h = max(h, 0.01);
+  b = max(b, 0.01);
+  return max(cdf2(u + h + b) - cdf2(u + h - b) - cdf2(u - h + b) + cdf2(u - h - b), 0.0) / (4.0 * h * b);
+}
+/** 同上，截面换成平头的灯管：在 ±1 之间处处为 1 */
+float box2(float x) { x = abs(x); return x < 1.0 ? 0.5 * x * x : x - 0.5; }
+float sweepBox(float u, float h, float b) {
+  h = max(h, 0.01);
+  b = max(b, 0.01);
+  return max(box2(u + h + b) - box2(u + h - b) - box2(u - h + b) + box2(u - h - b), 0.0) / (4.0 * h * b);
+}
+`;
+
+/**
+ * 会动的小光点（雨滴、飞沫、火星）在一个时间片里走过的一小段。
+ * 抗锯齿抖动是整幅画面一起挪的：光点跟着挪，相邻子帧的小段就首尾对不齐，拖影断成一串小点。
+ * 所以先把抖动扣掉，抗锯齿交给"路程 × 一个像素"的解析积分。
+ */
+export const DASH_VERT = /* glsl */ `
+uniform vec2 uAA;
+out vec2 vS;            // 离小段中点多远：沿去向、横向（以光点半径为单位）
+flat out vec2 vH;       // 走过的半程、半个像素（同上）
+/** a、b 是起止两个时刻的屏幕位置，w 是光点半径，都以像素计；返回这个顶点该画在哪里 */
+vec2 dash(vec2 a, vec2 b, float w) {
+  vec2 d = b - a;
+  float L = length(d);
+  vec2 t = L > 1.0e-3 ? d / L : vec2(0.0, 1.0);
+  vH = vec2(0.5 * L, 0.5) / w;
+  vS = vec2(position.x * 2.0 - 1.0, position.y) * (1.0 + vH.y + vec2(vH.x, 0.0));
+  return 0.5 * (a + b) - uAA + (t * vS.x + vec2(-t.y, t.x) * vS.y) * w;
+}
+`;
+export const DASH_FRAG = /* glsl */ `
+in vec2 vS;
+flat in vec2 vH;
+${SWEEP}
+float dash() { return sweep(vS.x, vH.x, vH.y) * sweep(vS.y, vH.y); }
 `;

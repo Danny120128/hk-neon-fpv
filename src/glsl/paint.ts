@@ -1,4 +1,4 @@
-import {COMMON, SWEEP, WAVE} from './common';
+import {COMMON, DASH_FRAG, DASH_VERT, WAVE} from './common';
 import {TRAIL} from '../film/wave';
 
 /**
@@ -122,9 +122,8 @@ uniform float uPix;
 uniform float uPxScale;
 uniform float uShut;       // 快门开合的渐变，光迹两头自然收尖
 out vec3 vCol;
-out vec2 vS;
 out float vD;
-flat out float vH;      // 这个时间片走过的半程 ÷ 液滴半径
+${DASH_VERT}
 vec3 at(float x) {
   const float k = 2.6;
   vec3 p = aA.xyz + aB.xyz * (1.0 - exp(-k * x)) / k;
@@ -133,7 +132,7 @@ vec3 at(float x) {
 }
 void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-  vCol = vec3(0.0); vS = vec2(0.0); vD = 0.0; vH = 0.0;
+  vCol = vec3(0.0); vS = vec2(0.0); vD = 0.0; vH = vec2(0.0);
   float x = uT.z - aA.w, life = 0.30 + 0.75 * aB.w;
   if (x < 0.0 || x > life) return;
   vec3 pm = at(x);
@@ -141,18 +140,12 @@ void main() {
   vec3 p0 = at(max(uT.x - aA.w, 0.0)), p1 = at(max(uT.y - aA.w, 0.0));
   vec4 a = uVP0 * vec4(p0, 1.0), b = uVP1 * vec4(p1, 1.0);
   if (a.w < 0.4 || b.w < 0.4) return;
-  vec2 sa = a.xy / a.w * uRes * 0.5, sb = b.xy / b.w * uRes * 0.5;
-  vec2 d = sb - sa;
-  float L = length(d);
-  vec2 t = L > 1e-3 ? d / L : vec2(0.0, 1.0), n = vec2(-t.y, t.x);
+  vec2 hr = uRes * 0.5;
   float h = fract(aB.w * 37.7);
   float dist = distance(pm, uEye);
   float r = mix(0.006, 0.030, h * h * h * h) / (dist * uPix) * smoothstep(0.5, 2.8, dist);
   float w = max(r, 0.9 * uPxScale);
-  vec2 s = mix(sa, sb, position.x) + t * (position.x * 2.0 - 1.0) * w + n * position.y * w;
-  gl_Position = vec4(s / (uRes * 0.5), 0.0, 1.0);
-  vH = 0.5 * L / w;
-  vS = vec2((position.x * 2.0 - 1.0) * (1.0 + vH), position.y);
+  gl_Position = vec4(dash(a.xy / a.w * hr, b.xy / b.w * hr, w) / hr, 0.0, 1.0);
   vD = dist;
   float hot = exp(-x * 5.5);
   vec3 c = fract(aB.w * 91.3) < 0.46 ? mix(vec3(1.0, 0.36, 0.04), vec3(1.0, 0.72, 0.34), hot) : vec3(1.0, 0.02, 0.36);
@@ -164,15 +157,12 @@ precision highp float;
 precision highp sampler2D;
 uniform sampler2D tG;
 in vec3 vCol;
-in vec2 vS;
 in float vD;
-flat in float vH;
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oS;
-${SWEEP}
+${DASH_FRAG}
 void main() {
   if (vD > texelFetch(tG, ivec2(gl_FragCoord.xy), 0).z) discard;
-  float a = max(1.0 - vS.y * vS.y, 0.0) * sweep(vS.x, vH);
-  oC = vec4(vCol * a * 1.31, 0.0);
+  oC = vec4(vCol * dash() * 1.31, 0.0);
   oS = vec4(0.0);
 }`;

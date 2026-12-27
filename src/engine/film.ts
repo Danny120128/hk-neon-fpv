@@ -144,7 +144,7 @@ export class Film {
       uTime: {value: 0}, uSub: {value: 0}, uEye: {value: new THREE.Vector3()},
       uVP: {value: new THREE.Matrix4()}, uInvVP: {value: new THREE.Matrix4()}, uVPmir: {value: new THREE.Matrix4()},
       uPix: {value: 0.001}, uRes: {value: new THREE.Vector2(this.w, this.h)}, uPxScale: {value: this.h / 1080},
-      uMir: {value: null}, uMirPix: {value: 0.001}, uMirror: {value: 0},
+      uMir: {value: null}, uEyeV: {value: new THREE.Vector3()}, uMirror: {value: 0},
       uVr: {value: null}, uVg: {value: null}, uVb: {value: null}, uVf: {value: null},
       uAMin: {value: v3(vu.aMin)}, uASize: {value: v3(vu.aSize)}, uAN: {value: v3(vu.aN)},
       uSMin: {value: v3(vu.sMin)}, uSSize: {value: v3(vu.sSize)}, uSN: {value: v3(vu.sN)}, uSOx: {value: vu.sOx},
@@ -157,9 +157,9 @@ export class Film {
       uDraw: {value: 1}, uBoil: {value: 0}, uInk: {value: -1}, uInkO: {value: v3(cometAt(T.subBoom))},
       uTrail: {value: Array.from({length: TRAIL.n}, () => new THREE.Vector4())}, uComet: {value: new THREE.Vector4()}, uCometV: {value: new THREE.Vector3(-1, 0, 0)},
       uFogA: {value: new THREE.Vector4(0.02, 0.0005, 0.006, 1)}, uFogCol: {value: new THREE.Vector3()}, uFogB: {value: new THREE.Vector4()}, uFogK: {value: 0}, uShell: {value: 0}, uPaper: {value: 1},
-      uVP0: {value: this.vpSub[0]}, uVP1: {value: this.vpSub[1]}, uT: {value: new THREE.Vector3()}, uT0: {value: T.drop},
+      uVP0: {value: this.vpSub[0]}, uVP1: {value: this.vpSub[1]}, uAA: {value: new THREE.Vector2()}, uSubs: {value: 1}, uT: {value: new THREE.Vector3()}, uT0: {value: T.drop},
       uVPa: {value: new THREE.Matrix4()}, uVPb: {value: new THREE.Matrix4()}, uTf: {value: new THREE.Vector3()},
-      uPulse: {value: new THREE.Vector4()}, uIgn: {value: new THREE.Vector4(-7, 20, -60, 0)}, uSince: {value: 9}, uKow: {value: new THREE.Vector4()}, uSkyline: {value: new THREE.Vector4(-99, -99, 0, 0)},
+      uPulse: {value: new THREE.Vector4()}, uIgn: {value: new THREE.Vector4(-7, 20, -60, 0)}, uSince: {value: 9}, uKow: {value: new THREE.Vector4()}, uSkyline: {value: new THREE.Vector4(-99, -99, 0, 0)}, uSurge: {value: new THREE.Vector4(14, 50, -200, -1)},
       uWet: {value: 1}, uBoat: {value: [0, 1, 2].map(() => new THREE.Vector4())}, uBoatK: {value: BOATS.slice(0, 3).map((b) => b.scale ?? 1)}, uBeams: {value: 0},
       uShellP: {value: SHELLS.map((x) => new THREE.Vector4(...x.p, x.t))}, uShellC: {value: SHELLS.map((x) => new THREE.Vector4(...x.col, x.r))}, uShellK: {value: SHELLS.map((x) => new THREE.Vector4(...x.core, x.kind + x.rise * 0.5))}, uFire: {value: 0}, uShut: {value: 1},
       uBoxC: {value: new THREE.Vector3()}, uBox: {value: new THREE.Vector3(34, 20, 34)}, uWind: {value: new THREE.Vector3(0.9, -9.2, 0.7)}, uRainGain: {value: 1},
@@ -330,10 +330,13 @@ export class Film {
     // 第 4 小节第一拍：九龙通电 + 探照灯齐射，机头转回港岛后收掉
     const kx = t - T.harbour;
     const kow = kx < 0 ? 0 : 1 - smooth(T.clap13 + 0.4, T.clap13 + 0.75, t);
-    u.uKow.value.set(kx < 0 ? 0 : 620 * (1 - Math.exp(-kx / 0.035)) + 2600 * kx, kow * (1 + 0.9 * downbeat(t, 0.25)), kow * smooth(0, 0.05, kx), 0);
+    u.uKow.value.set(kx < 0 ? 0 : 780 * (1 - Math.exp(-kx / 0.010)) + 2600 * kx, kow * (1 + 0.9 * downbeat(t, 0.25)), kow * smooth(0, 0.020, kx), 0);
     // 天际线光波：最近两个八分音各自的起步时刻，走到哪一栋由着色器按子帧时刻算
     const wi = waveIndex(t);
     u.uSkyline.value.set(wi < 0 ? -99 : WAVES[wi], wi < 1 ? -99 : WAVES[wi - 1], Math.max(wi, 0), waveGain(wi));
+    // 双塔一击：从镜头穿过的夹缝向四面推开，一秒内熄尽
+    const sg = t - T.kick10;
+    u.uSurge.value.w = sg < 0 || sg > 1.1 ? -1 : sg;
     u.uBeams.value = smooth(T.kick10, T.kick10 + 0.05, t) * keyed([[T.kick10, 0.55], [T.clap13, 0.75], [T.finale, 1.0]], t);
   }
 
@@ -350,6 +353,8 @@ export class Film {
     const jy = (ay * 2) / rig.h;
     u.uRes.value.set(rig.w, rig.h);
     u.uPxScale.value = rig.h / 1080;
+    u.uAA.value.set(ax, ay);
+    u.uSubs.value = Math.round(SHUTTER / FPS / dt);
     const near = keyed([[T.clap7, 0.06], [T.central, 0.25], [T.harbour, 0.4]], t);
     const far = 5200;
     const tan = Math.tan(c.fov / 2);
@@ -423,14 +428,17 @@ export class Film {
     this.culler.set(this.vp);
     this.city.cull(this.culler, t, true);
     this.clear(rig.g, [[0, 0, 0, 0.9], [0, 0, 1e4, 0]], true);
+    const t0 = clock(ts - dt / 2);
+    const t1 = clock(ts + dt / 2);
+    const [c0, c1] = [view(t0), view(t1)];
+    // 倒影随视点走，和地面的移动速度不同：让磨砂样本也铺满这个时间片（见 ground.ts 的 REFLECT）
+    u.uEyeV.value.set(c1.pos[0] - c0.pos[0], c1.pos[1] - c0.pos[1], c1.pos[2] - c0.pos[2]);
     r.render(this.city.solid, this.cam);
     r.render(this.city.ground, this.cam);
 
     // —— 3. 合成 ——
-    const t0 = clock(ts - dt / 2);
-    const t1 = clock(ts + dt / 2);
-    viewProj(this.vpSub[0], view(t0), aspect, near, far, jx, jy);
-    viewProj(this.vpSub[1], view(t1), aspect, near, far, jx, jy);
+    viewProj(this.vpSub[0], c0, aspect, near, far, jx, jy);
+    viewProj(this.vpSub[1], c1, aspect, near, far, jx, jy);
     u.uT.value.set(t0, t1, t);
     u.tC.value = rig.g.textures[0];
     u.tG.value = rig.g.textures[1];
@@ -450,7 +458,10 @@ export class Film {
     // 巷子里把雨滴都收进巷宽之内，笔触才够密（单滴亮度按密度折算）；出了巷口换大箱体
     const narrow = t < T.street - 0.25;
     u.uBox.value.set(narrow ? 30 : 34, narrow ? 14 : 20, narrow ? 8 : 34);
-    u.uRainGain.value = narrow ? 4.2 : 11;
+    // 时钟放慢直到定格：雨丝越走越短，同样的光挤在越来越少的像素里，最后每滴雨都会剩成一颗悬空的白点。
+    // 亮度跟着流速一起收，照片里干干净净。（缩放比对会把时钟按在某一刻，那时照常画）
+    const rate = this.over.at === undefined ? (t1 - t0) / dt : 1;
+    u.uRainGain.value = (narrow ? 4.2 : 11) * rate * smooth(0.05, 0.6, rate);
     r.setRenderTarget(rig.comp);
     r.render(this.rain, this.cam);
     if (t >= T.drop && t < T.drop + 1.6) r.render(this.splash, this.cam);
