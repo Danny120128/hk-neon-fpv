@@ -117,8 +117,9 @@ const peakTower = (w: World): void => {
     w.g.quad([xa, rim(u), z + 9], [xb, rim(v), z + 9], [xb, rim(v), z - 9], [xa, rim(u), z - 9], shell, [0, 0, 5, 5]);
   }
   const curve = (f: (u: number) => number): V3[] => Array.from({length: N + 1}, (_, i): V3 => [x + at(i) * W, f(at(i)), z - 9.4]);
-  ln(curve(rim), 0.42, [0.80, 0.91, 1], 3.2);
-  ln(curve(bot), 0.32, [0.42, 0.70, 1], 2.4);
+  // 隔着一公里多的雨雾，只该是一道微光
+  ln(curve(rim), 0.42, [0.72, 0.86, 1], 0.60);
+  ln(curve(bot), 0.32, [0.38, 0.64, 1], 0.42);
   ln([[x - 22, y + 8.3, z - 7.6], [x + 22, y + 8.3, z - 7.6]], 0.25, [1, 0.78, 0.5], 2.6);
 };
 

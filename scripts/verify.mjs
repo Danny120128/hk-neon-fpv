@@ -22,29 +22,31 @@ const pcm = (file, from, to) => {
 };
 const dbfs = (x) => 20 * Math.log10(Math.max(1e-7, Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length)));
 /**
- * 音乐归零之后，成片里应该只剩雨声：把已知的雨声轨按最小二乘对齐减掉，剩下的就是漏出来的音乐或人声。
+ * 音乐归零之后还漏了多少：把成片尾段投影到原曲同一时刻的波形上，得到残留的音乐（含人声）有多响。
+ * 雨声和编码噪声与原曲不相关，不会算进来。编码器的固定延迟用淡出之前的一秒对齐。
  */
-const residue = (file) => {
-  const from = mix.music.fadeTo + 0.05;
-  const film = pcm(file, from, 14.9);
-  const rain = pcm(path.join(ROOT, 'public', mix.rain.file), from - mix.rain.from, 14.9 - mix.rain.from);
-  const n = Math.min(film.length, rain.length) - 4096;
-  let best = null;
-  for (let lag = -2400; lag <= 2400; lag++) {
-    let xy = 0;
-    for (let i = 2400; i < n - 2400; i += 7) xy += film[i] * rain[i + lag];
-    if (!best || xy > best.xy) best = {xy, lag};
-  }
-  let xy = 0;
-  let xx = 0;
-  for (let i = 2400; i < n - 2400; i++) {
-    xy += film[i] * rain[i + best.lag];
-    xx += rain[i + best.lag] ** 2;
-  }
-  const g = xy / xx;
-  const left = new Float32Array(n - 4800);
-  for (let i = 0; i < left.length; i++) left[i] = film[i + 2400] - g * rain[i + 2400 + best.lag];
-  return {db: dbfs(left), raw: dbfs(pcm(path.join(ROOT, 'public', mix.music.file), from, 14.9))};
+const musicLeak = (file) => {
+  const PAD = 2400;
+  const song = path.join(ROOT, 'public', mix.music.file);
+  const project = (from, to, lag, step) => {
+    const x = pcm(file, from, to);
+    const y = pcm(song, from, to);
+    const at = (d) => {
+      let xy = 0;
+      let yy = 0;
+      for (let i = PAD; i < Math.min(x.length, y.length) - PAD; i += step) {
+        xy += x[i] * y[i + d];
+        yy += y[i + d] ** 2;
+      }
+      return xy / yy;
+    };
+    return {at, x, y, gain: lag === null ? 0 : at(lag)};
+  };
+  const ref = project(12, 13, null, 5);
+  let lag = 0;
+  for (let d = -PAD; d <= PAD; d++) if (ref.at(d) > ref.at(lag)) lag = d;
+  const tail = project(mix.music.fadeTo + 0.05, 14.9, lag, 1);
+  return {song: dbfs(tail.y) + 20 * Math.log10(Math.max(1e-6, Math.abs(tail.gain))), raw: dbfs(tail.y), all: dbfs(tail.x)};
 };
 
 /** 解码成 192×108 灰度序列：胶片颗粒被平均掉，剩下的差异都是真实的画面变化 */
@@ -120,7 +122,7 @@ export const verify = async (file, want = {}) => {
     ratio: rows[k].diff / Math.max(rows[k - 2].diff, rows[k - 1].diff, rows[k + 1].diff, rows[k + 2].diff),
     step: rows[k].mean - rows[k - 1].mean,
   } : null;
-  const tail = a && rows.length === 450 ? residue(file) : null;
+  const tail = a && rows.length === 450 ? musicLeak(file) : null;
 
   const dur = Number(info.format.duration);
   const checks = [
@@ -134,7 +136,7 @@ export const verify = async (file, want = {}) => {
     ['重复帧', dup.length ? dup.join(',') : '0', !dup.length],
     ['闪帧', flash.length ? flash.join(',') : '0', !flash.length],
     ...(seam ? [[`第 ${k} 帧衔接`, `帧间差是前后帧的 ${seam.ratio.toFixed(2)} 倍，亮度变化 ${seam.step.toFixed(1)}/255`, seam.ratio < 1.25 && Math.abs(seam.step) < 5]] : []),
-    ...(tail ? [['片尾净音', `${mix.music.fadeTo}s 之后除雨声外残留 ${tail.db.toFixed(1)} dBFS（未淡出时 ${tail.raw.toFixed(1)}）`, tail.db < -55]] : []),
+    ...(tail ? [['片尾净音', `${mix.music.fadeTo}s 之后音乐残留 ${tail.song.toFixed(0)} dBFS（原曲此处 ${tail.raw.toFixed(0)}），环境音 ${tail.all.toFixed(0)} dBFS`, tail.song < -60 && tail.all > -50 && tail.all < -24]] : []),
   ];
   const moving = rows.slice(1).map((r) => r.diff).sort((x, y) => x - y);
   console.log(`\n自检 ${rel(path.resolve(file))}  码率 ${(Number(info.format.bit_rate) / 1e6).toFixed(1)} Mbps  帧间差 最小 ${moving[0].toFixed(3)} / 中位 ${moving[moving.length >> 1].toFixed(2)}`);

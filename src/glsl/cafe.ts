@@ -386,10 +386,15 @@ vec3 reflected(vec3 P, vec3 R, float blur) {
 }
 
 // ───────── 雨珠玻璃 ─────────
+/** 玻璃上那行字的中心（厘米） */
+const vec2 SIGN = vec2(12.15, 11.20);
 /** 返回 xy 法线（单位半径）、z 覆盖率、w 边缘 */
 vec4 beads(vec2 p, float cell, float keep, float seed) {
   vec2 g = p / cell + seed * 7.31, id = floor(g), fr = fract(g) - 0.5;
   vec3 r = h32(id + seed * 31.0);
+  // 字缝里不留水珠，笔画才一眼认得清；按水珠所在的格子判断，不会把一颗水珠切成两半
+  vec2 k = abs((id + 0.5 - seed * 7.31) * cell - SIGN);
+  if (k.x < 4.8 && k.y < 1.7) keep *= 0.06;
   if (r.z > keep) return vec4(0.0);
   float rad = 0.15 + 0.30 * r.x * r.x;
   vec2 q = (fr - (vec2(r.y, h1(r.x * 91.7)) - 0.5) * (1.0 - 2.0 * rad)) / rad;
@@ -468,11 +473,12 @@ vec3 glass(vec3 P, vec3 rd) {
     c = mix(c, w, smoothstep(1.0, 0.90, k));
   }
   // 玻璃内侧的金漆字号"香港冰室"：写给堂食的客人看，从室内读是正的。金字、暗红落影，六十年代招牌的写法
-  vec2 q = p - vec2(12.15, 11.20);
+  vec2 q = p - SIGN;
   if (abs(q.x) < 5.6 && abs(q.y) < 2.2) {
-    float face = signage(q), shade = max(signage(q + vec2(-0.07, 0.07)), max(signage(q + vec2(-0.14, 0.14)), signage(q + vec2(-0.20, 0.20))));
+    float face = signage(q), shade = 0.0;
+    for (int i = 1; i <= 7; i++) shade = max(shade, signage(q + vec2(-0.028, 0.028) * float(i)));
     float rule = smoothstep(0.045, 0.025, abs(q.y + 1.50)) * smoothstep(4.26, 4.20, abs(q.x));
-    float A = smoothstep(0.475, 0.525, face), S = smoothstep(0.475, 0.525, shade);
+    float A = smoothstep(0.475, 0.525, face), S = max(smoothstep(0.475, 0.525, shade), smoothstep(0.35, 0.41, face));
     vec3 Lk, E = keyLight(vec3(p, GZ + 0.05), vec3(0.0, 0.0, 1.0), Lk) + fill(vec3(p, GZ + 0.3), vec3(0.0, 0.0, 1.0));
     vec3 back = outside(rd, 1.0);
     float leaf = 0.80 + 0.30 * vnoise(p * vec2(2.2, 7.0)) + 0.16 * q.y;
@@ -572,7 +578,7 @@ void main() {
     col += sc * min(env(P, R, sat(rough * 1.5)), vec3(8.0)) * fr * mix(0.55, 1.0, ao);
   }
 
-  // 奶茶热气：贴在杯轴平面上的一缕薄烟，被吊灯照亮
+  // 奶茶热气：贴在杯轴平面上的一缕薄烟，被吊灯照亮；升到窗上那行字之前就散了
   float ts = (CUP.z - ro.z) / rd.z;
   if (ts > 0.0 && ts < best) {
     vec3 s = ro + rd * ts;
@@ -583,7 +589,7 @@ void main() {
       float w = 1.5 + 0.14 * h;
       float n = fbm2(vec2(q2.x * 0.62, h * 0.20 - uTime * 0.75) + fbm2(vec2(q2.x * 0.3, h * 0.12 - uTime * 0.4)) * 1.3);
       float a = smoothstep(0.40, 0.78, n) * exp(-q2.x * q2.x / (w * w)) * smoothstep(0.0, 1.6, h) * exp(-h * 0.15);
-      a *= 0.42 * uLit;
+      a *= 0.42 * uLit * (1.0 - smoothstep(5.6, 9.0, ro.y + rd.y * (GZ - ro.z) / rd.z));
       vec3 sc = vec3(1.0, 0.70, 0.44) * 0.62 + textureLod(tBokB, vec2(0.62, 0.55), 0.0).rgb * 0.45;
       col = mix(col, sc, a);
       sk *= 1.0 - a;

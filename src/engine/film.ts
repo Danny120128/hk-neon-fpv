@@ -423,6 +423,9 @@ export class Film {
 
   private post(t: number, frame: number, out: THREE.WebGLRenderTarget, mode: 'film' | 'card' | 'cafe' = 'film'): void {
     const {r} = this;
+    // 尺寸类参数和子帧通道共用；茶餐厅刚渲过半尺寸的窗外街景，不复位的话胶片颗粒会从第 397 帧起变细
+    this.u.uRes.value.set(this.w, this.h);
+    this.u.uPxScale.value = this.h / 1080;
     const d = this.pDown.mat.uniforms;
     let src: THREE.Texture = this.rtAcc.textures[0];
     let sw = this.w;

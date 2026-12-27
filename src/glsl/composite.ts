@@ -426,26 +426,39 @@ void main() {
   float smoke = 0.0;
   if (!full && !none) {
     float px = wd * uPix;
-    // 熔金为主，夹着几段电光蓝；同一处的火边、余温、火星用同一种颜色
-    float el = smoothstep(0.50, 0.60, noise3(P * 0.62 + 4.0));
-    vec3 hot = mix(vec3(1.0, 0.43, 0.055), vec3(0.06, 0.42, 1.0), el);
+    // 熔金为主，夹着几段电光蓝；同一处的火边、余温、火星用同一种颜色。
+    // 底色压得又深又纯，只有芯部一线烧到发白：高光经过 ACES 才是滚烫的金，不是粉彩
+    float el = smoothstep(0.53, 0.57, noise3(P * 0.62 + 4.0));
+    vec3 hot = mix(vec3(1.0, 0.20, 0.010), vec3(0.012, 0.15, 1.0), el);
+    vec3 core = mix(vec3(1.0, 0.62, 0.18), vec3(0.34, 0.78, 1.0), el);
     vec3 pig = mix(vec3(1.0, 0.012, 0.30), hot, smoothstep(0.42, 0.66, noise3(P * 0.9 + 19.0)));
-    float grit = noise3(P * 15.0);
     if (abs(m) < 5.0) {
+      // 火边比一个子帧里画面走过的距离还细：按扫过的距离展宽、等量调暗，火星沿这段路多取两次，累积后才是连续的拖影
+      vec3 D = (rayAt(uv + vel) - dir) * wd;
+      float sweep = 0.5 * abs(waveField(P + D) - m);
+      float grit = mix(noise3(P * 15.0), 0.5, 0.7 * smoothstep(0.03, 0.14, length(D)));
       // 一线白热 + 窄窄的一圈余温。亮度给在线上，不给在雾里，所以边缘锐利而不糊
       float w = 0.018 + px * 0.9;
-      float line = exp(-abs(m) / w), warm = exp(-abs(m) / (0.085 + px));
-      rim += mix(hot, vec3(1.0, 0.84, 0.60), 0.22) * line * 8.0 * (0.30 + 1.4 * grit);
-      rim += hot * warm * 1.7 * (0.3 + 1.2 * grit);
+      float line = exp(-abs(m) / (w + sweep)) * w / (w + sweep), warm = exp(-abs(m) / (0.085 + px));
+      float wc = 0.33 * w, white = exp(-abs(m) / (wc + sweep)) * wc / (wc + sweep);
+      rim += hot * line * 5.5 * (0.30 + 1.4 * grit) + core * white * 13.0 * grit;
+      rim += hot * warm * 1.6 * (0.3 + 1.2 * grit);
       // 圈外：纸面先被烤焦，再迸出细碎的火星
       if (m < 0.0) {
         sk *= 1.0 - 0.88 * exp(m / 0.75);
         // 火星的画面尺寸保持在几个像素：按距离取倍频，相邻两级交叉淡化
         float lf = log2(0.085 / (px * uPxScale));
         float f0 = exp2(floor(lf)), fk = lf - floor(lf);
-        float s0 = smoothstep(0.80, 0.90, noise3(P * f0 + 2.0)), s1 = smoothstep(0.80, 0.90, noise3(P * f0 * 2.0 + 2.0));
-        float fl = mix(s0, s1, fk) * smoothstep(-2.6, -0.1, m) * smoothstep(0.42, 0.62, noise3(P * 1.7 + 5.0));
-        rim += mix(hot, vec3(1.0, 0.72, 0.40), fl * 0.35) * fl * 9.0;
+        vec2 s0 = vec2(0.0), s1 = vec2(0.0);
+        for (int k = -1; k <= 1; k++) {
+          vec3 Q = P + D * float(k) / 3.0;
+          vec2 sn = vec2(noise3(Q * f0 + 2.0), noise3(Q * f0 * 2.0 + 2.0));
+          s0 += smoothstep(vec2(0.80), vec2(0.90), sn) / 3.0;
+          s1 += smoothstep(vec2(0.87), vec2(0.96), sn) / 3.0;
+        }
+        float gate = smoothstep(-2.6, -0.1, m) * smoothstep(0.42, 0.62, noise3(P * 1.7 + 5.0));
+        float fl = mix(s0.x, s0.y, fk) * gate;
+        rim += hot * fl * 4.5 + core * mix(s1.x, s1.y, fk) * gate * 11.0;
         cover = max(cover, fl * 0.9);
       } else {
         // 圈内：刚上色的表面还挂着一层湿颜料，越靠边越浓
