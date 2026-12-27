@@ -75,7 +75,7 @@ float streak(vec3 q, vec3 V, float px) {
   float d2 = dot(q, q) + 0.02;
   vec3 H = normalize(q / sqrt(d2) + V);
   vec2 e = normalize(V.xz + 1.0e-4), h = H.xz / max(H.y, 0.05);
-  float al = dot(h, e) / 0.46, ac = dot(h, vec2(-e.y, e.x)) / (0.085 + min(px * 0.25, 0.2));
+  float al = dot(h, e) / 0.46, ac = dot(h, vec2(-e.y, e.x)) / (0.085 + min(px * uPxScale * 0.25, 0.2));
   return exp(-al * al - ac * ac) / (0.10 + d2 * 0.55);
 }
 
@@ -86,7 +86,7 @@ vec3 streets(vec3 P, vec3 V, float px, float pw, out float wet, out float road) 
   vec3 glow = vec3(0.0), car = vec3(0.0);
   float best = 0.0;
   road = 0.0;
-  float gz = px / max(V.y, 0.12);
+  float gz = px / max(V.y, 0.12), g1 = gz * uPxScale;
   // 路网以外：深色花岗岩铺地，方格缝，几块绿化，草坪灯一点一点排过去
   vec2 pv = P.xz / 2.4, pc = floor(pv);
   float joint = max(stripe((fract(pv.x) - 0.5) * 2.4, 0.07, gz), stripe((fract(pv.y) - 0.5) * 2.4, 0.07, gz));
@@ -98,7 +98,7 @@ vec3 streets(vec3 P, vec3 V, float px, float pw, out float wet, out float road) 
   col = mix(col, vec3(0.060, 0.055, 0.052), bed * stripe(bd, 0.22, gz) * 0.8);
   vec2 lq = (fract(P.xz / 7.2) - 0.5) * 7.2;
   float ld = dot(lq, lq);
-  col += vec3(1.0, 0.66, 0.34) * (0.050 * exp(-ld * 0.9) + 0.9 * exp(-ld / (0.02 + gz * gz * 0.4)) * 0.02 / (0.02 + gz * gz * 0.4)) * step(0.35, h2(floor(P.xz / 7.2) + 9.0)) * pw;
+  col += vec3(1.0, 0.66, 0.34) * (0.050 * exp(-ld * 0.9) + 0.9 * exp(-ld / (0.02 + g1 * g1 * 0.4)) * 0.02 / (0.02 + g1 * g1 * 0.4)) * step(0.35, h2(floor(P.xz / 7.2) + 9.0)) * pw;
   wet = mix(0.45, 0.10, green);
   // 路口：两条路都盖住的地方不画车道线
   int hits = 0;
@@ -200,7 +200,7 @@ vec3 streets(vec3 P, vec3 V, float px, float pw, out float wet, out float road) 
           if (abs(nn.x) > 0.5 && !cab) {
             // 车头、车尾各两盏灯：小于一个像素时保持总能量
             bool head = along > 0.0;
-            float rr = 0.085, ry = max(rr, px * 0.62);
+            float rr = 0.085, ry = max(rr, px * uPxScale * 0.62);
             vec2 e = vec2(abs(X.z - o.z) - q.h.z * 0.70, X.y - (tall ? 0.42 : 0.40));
             float g = exp(-dot(e, e) / (ry * ry)) * rr * rr / (ry * ry);
             cc += (head ? vec3(1.0, 0.86, 0.66) * 46.0 : vec3(1.0, 0.030, 0.012) * (RD[i].w > 0.0 ? 11.0 : 19.0)) * g * pw;

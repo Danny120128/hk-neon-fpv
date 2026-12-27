@@ -117,3 +117,20 @@ export class Culler {
     return true;
   }
 }
+
+/** 一个渲染目标占多少显存：各颜色附件 + 24/32 位深度 + 多级渐远（多三分之一） */
+export const targetBytes = (rt: THREE.WebGLRenderTarget): number => {
+  const per = (t: THREE.Texture): number => (t.type === THREE.FloatType ? 16 : t.type === THREE.HalfFloatType ? 8 : 4) * (t.generateMipmaps ? 4 / 3 : 1);
+  return rt.width * rt.height * (rt.textures.reduce((s, t) => s + per(t), 0) + (rt.depthBuffer ? 4 : 0));
+};
+export const geometryBytes = (sc: THREE.Object3D): number => {
+  const seen = new Set<THREE.BufferGeometry>();
+  let sum = 0;
+  sc.traverse((o) => {
+    const g = (o as THREE.Mesh).geometry;
+    if (!g || seen.has(g)) return;
+    seen.add(g);
+    for (const a of [g.index, ...Object.values(g.attributes)]) if (a) sum += (a as THREE.BufferAttribute).array.byteLength;
+  });
+  return sum;
+};

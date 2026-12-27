@@ -138,3 +138,12 @@ float waveCoarse(vec3 P) {
   return uWave.w - length(d);
 }
 `;
+
+/**
+ * 截面是 1-u² 的光点沿直线走过 2h（以光点半径为单位）之后，离轨迹中点 u 处的平均亮度——积分的解析解，总能量与 h 无关。
+ * 每个子帧只画自己时间片里的一段，段与段首尾相接，加起来正好是一笔连续的光，不会一节一节。
+ */
+export const SWEEP = /* glsl */ `
+float cdf(float x) { x = clamp(x, -1.0, 1.0); return x - x * x * x / 3.0; }
+float sweep(float u, float h) { h = max(h, 0.01); return (cdf(u + h) - cdf(u - h)) / (2.0 * h); }
+`;

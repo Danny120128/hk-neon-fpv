@@ -9,6 +9,7 @@ uniform float uSince; // 距离上一次底鼓的秒数
 uniform vec4 uKow;    // 九龙：x 通电半径 y 天空辉光 z 探照灯
 uniform vec4 uSkyline; // 天际线光波：x 最近一个八分音的时刻 y 再上一个 z 序号 w 强度
 uniform float uPix;
+uniform float uPxScale;
 
 /** 第 3 小节第一拍，整片中环由近及远通电 */
 float power(vec3 P, float seed) {
@@ -135,7 +136,7 @@ vec3 curtain(vec2 uv, vec3 tv, vec3 N, vec3 V, vec2 cs, vec4 fin, float sill, fl
   float F = f0 + (1.0 - f0) * pow(1.0 - max(dot(n, V), 0.0), 5.0);
   vec3 env = cityRefl(reflect(-V, n), vP) * F * 1.6;
   vec3 l = lamps(c, seed, dens, k) * pw;
-  float det = smoothstep(0.34, 0.12, k.x);
+  float det = smoothstep(0.34, 0.12, k.x * uPxScale); // 从多近开始看得见室内，按 1080p 算：两种分辨率里同一栋楼一样亮
   float L = det > 0.0 ? mix(0.50, room(uv, c, f.y, cs, sill, tv, seed), det) : 0.50;
   vec3 o = tint * amb * 0.12 + env + l * L * 1.55 * (1.0 - F);
   // 窗间墙是背漆玻璃：同样反光，但不透光
@@ -191,7 +192,7 @@ void main() {
     float cl = smoothstep(0.46, 0.70, vnoise(vP.xy * vec2(0.013, 0.021) + 3.0)) * smoothstep(265.0, 110.0, vP.y);
     if (r.x < 0.62 * cl) {
       vec2 o = (g - id - vec2(0.2 + 0.4 * r.y, 0.3 + 0.4 * r.z)) * cs;
-      float rr = max(0.42, dist * uPix * 0.62);
+      float rr = max(0.42, dist * uPix * uPxScale * 0.62);
       float k = 0.0;
       for (int i = 0; i < 3; i++) k += step(float(i), 1.0 + 2.0 * r.y) * exp(-(pow(o.x - float(i) * 1.7, 2.0) + o.y * o.y) / (rr * rr));
       c += (r.z < 0.72 ? vec3(1.0, 0.68, 0.38) : vec3(0.82, 0.92, 1.0)) * k * 0.176 / (rr * rr) * (2.0 + 5.0 * r.z);
@@ -270,7 +271,7 @@ void main() {
     vec2 f = fract(uv / cs) - 0.5, k = floor(uv / cs);
     float d = length(f * cs);
     float sw = 0.30 + 0.60 * pow(0.5 + 0.5 * sin(k.x * 0.35 + k.y * 0.22 - uPulse.w * PI * 0.5), 3.0) + 0.9 * uPulse.x;
-    float rr = max(0.10, max(fp.x, fp.y) * 0.62);
+    float rr = max(0.10, max(fp.x, fp.y) * uPxScale * 0.62);
     c = curtain(uv + cs * 0.5, tv, N, V, vec2(1.0, 2.05), vec4(0.10, 0.14, 0.12, 0.14), 0.42, seed, 0.34, 0.15, vCol, amb, pw);
     c += vec3(0.80, 0.90, 1.0) * exp(-d * d / (rr * rr)) * 0.075 / (rr * rr) * sw * pw;
   } else if (st == 4) {
@@ -317,7 +318,7 @@ void main() {
     // 中环广场：金色幕墙，竖向暖灯
     c = curtain(uv, tv, N, V, vec2(1.10, 2.05), vec4(0.08, 0.16, 0.08, 0.10), 0.50, seed, 0.42, 0.16, vCol * vec3(1.3, 1.0, 0.6), amb, pw);
     float f = abs(fract(uv.x / 6.6) - 0.5) * 6.6;
-    float rr = max(0.10, px * 0.7);
+    float rr = max(0.10, px * uPxScale * 0.7);
     c += vec3(1.0, 0.50, 0.17) * exp(-f * f / (rr * rr)) * 2.4 * min(1.0, 0.16 / rr) * (0.7 + 0.7 * uPulse.y) * pw;
   } else if (st == 11) {
     // 渡轮码头：连排拱窗暖光
@@ -334,7 +335,7 @@ void main() {
   } else if (st == 18) {
     // 会展门厅、渡轮码头：通高玻璃后面的暖色大厅。近看能望进去——天花灯带、隔断、人影都随视角滑动；远看是一段亮一段暗的连续灯光
     vec2 cs = vec2(1.30, 3.45), fp = footprint(tv), k = floor(uv / cs), f = uv - k * cs;
-    float det = smoothstep(0.45, 0.16, fp.x / cs.x);
+    float det = smoothstep(0.45, 0.16, fp.x / cs.x * uPxScale);
     float L = det > 0.0 ? mix(0.44, room(uv, k, f.y, cs, 0.24, tv, seed), det) : 0.44;
     float bay = vnoise(vec2(uv.x * 0.13 + seed * 3.0, k.y * 5.0 + seed));
     vec3 lit = mix(vec3(1.0, 0.60, 0.29), vec3(1.0, 0.79, 0.56), h2(vec2(k.y, seed))) * L * (0.12 + 0.95 * bay * bay);

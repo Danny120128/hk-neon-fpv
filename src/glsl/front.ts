@@ -1,4 +1,4 @@
-import {COMMON, WAVE} from './common';
+import {COMMON, SWEEP, WAVE} from './common';
 import {ARRIVAL} from '../film/wave';
 
 /**
@@ -99,9 +99,11 @@ uniform vec3 uT;
 uniform vec2 uRes;
 uniform float uPix;
 uniform float uPxScale;
+uniform float uShut;       // 快门开合的渐变，光迹两头自然收尖
 out vec3 vCol;
 out vec2 vS;
 out float vD;
+flat out float vH;      // 这个时间片走过的半程 ÷ 火星半径
 float arrive(float r) {
   float x = clamp(r, 0.0, ${(N - 1.001).toFixed(3)});
   int i = int(x);
@@ -117,7 +119,7 @@ vec3 at(float x) {
 }
 void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-  vCol = vec3(0.0); vS = vec2(0.0); vD = 0.0;
+  vCol = vec3(0.0); vS = vec2(0.0); vD = 0.0; vH = 0.0;
   vec3 d = aA.xyz - uWave.xyz;
   float r = length(d);
   vec3 dir = d / max(r, 0.01);
@@ -142,12 +144,13 @@ void main() {
   float w = max(rad, 0.62 * uPxScale);
   vec2 s = mix(sa, sb, position.x) + t * (position.x * 2.0 - 1.0) * w + n * position.y * w;
   gl_Position = vec4(s / (uRes * 0.5), 0.0, 1.0);
-  vS = vec2(position.x * 2.0 - 1.0, position.y);
+  vH = 0.5 * L / w;
+  vS = vec2((position.x * 2.0 - 1.0) * (1.0 + vH), position.y);
   vD = dist;
   float el = frontHue(aA.xyz), hot = exp(-x * 7.0), k = x / life;
   vec3 c = mix(mix(vec3(1.0, 0.24, 0.012), vec3(1.0, 0.60, 0.20), hot), mix(vec3(0.02, 0.20, 1.0), vec3(0.32, 0.74, 1.0), hot), el);
   float tw = 0.72 + 0.28 * sin(x * (60.0 + 50.0 * h.z) + aA.w * 40.0);
-  vCol = c * (rad / w) * (2.0 * w) / (L + 2.0 * w) * (9.0 + 34.0 * hot) * tw * (1.0 - k * k) * smoothstep(0.0, 0.012, x);
+  vCol = c * (rad / w) * uShut * (9.0 + 34.0 * hot) * tw * (1.0 - k * k) * smoothstep(0.0, 0.012, x);
 }`;
 
 export const EMBER_FRAG = /* glsl */ `
@@ -157,11 +160,13 @@ uniform sampler2D tG;
 in vec3 vCol;
 in vec2 vS;
 in float vD;
+flat in float vH;
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oS;
+${SWEEP}
 void main() {
   if (vD > texelFetch(tG, ivec2(gl_FragCoord.xy), 0).z) discard;
-  float a = max(1.0 - vS.y * vS.y, 0.0) * smoothstep(1.0, 0.2, abs(vS.x));
-  oC = vec4(vCol * a * 1.4, 0.0);
+  float a = max(1.0 - vS.y * vS.y, 0.0) * sweep(vS.x, vH);
+  oC = vec4(vCol * a * 1.26, 0.0);
   oS = vec4(0.0);
 }`;

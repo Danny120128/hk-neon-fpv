@@ -57,7 +57,7 @@ export const FilmComposition: React.FC<FilmProps> = (props) => {
       const ctx = ref.current?.getContext('2d', {willReadFrequently: true, alpha: false});
       if (!ctx) throw new Error('2D 画布不可用');
       ctx.putImageData(new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, props.width, props.height), 0, 0);
-      console.log(`[film] ${filmFrame} samples=${samples} mean=${stats.mean.toFixed(4)}`);
+      console.log(`[film] ${filmFrame} samples=${samples} mean=${stats.mean.toFixed(4)} gpu=${Math.round(f.gpuBytes / 2 ** 20)}`);
       continueRender(handle);
     } catch (e) {
       cancelRender(e);

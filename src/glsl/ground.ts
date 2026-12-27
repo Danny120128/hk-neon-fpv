@@ -89,6 +89,7 @@ ${RIPPLE}
 ${PUDDLE}
 uniform sampler2D uAtlas;
 uniform float uPix;
+uniform float uPxScale;
 uniform float uImpact;
 uniform float uWet;       // 倒影增益：只推亮部，不抬高暗部
 in vec3 vP;
@@ -103,7 +104,8 @@ void main() {
   V /= dist;
   float kind = vDat.x;
   vec2 p = vP.xz;
-  float px = dist * uPix;
+  // 石板缝、车道线的粗细和消失距离都按 1080p 的像素算，4K 里的线稿才一样粗、一样密
+  float px = dist * uPix * uPxScale;
   float gz = px / max(V.y, 0.03);
 
   float n1 = fbm2(p * 0.8 + 11.0);
@@ -151,7 +153,7 @@ void main() {
   } else {
     // 路面白字（同一张字形 SDF）
     float sd = (texture(uAtlas, vUv).r - 0.5) * 0.28 * vDat.y;
-    float a = smoothstep(-gz * 0.35, gz * 0.35 + 0.004, sd);
+    float a = smoothstep(-gz * 0.35 / uPxScale, gz * 0.35 / uPxScale + 0.004, sd);
     float wear = smoothstep(0.24, 0.5, vnoise(p * 4.1 + 3.0) * 0.55 + grit * 0.45);
     if (ign(gl_FragCoord.xy, 2.0) >= a * (0.35 + 0.65 * wear)) discard;
     alb = vec3(0.6, 0.6, 0.58);

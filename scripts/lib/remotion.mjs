@@ -88,4 +88,4 @@ export const pickBackend = async (serveUrl, {requireGpu = false} = {}) => {
   throw new Error(`WebGL 不可用：\n  ${tried.join('\n  ')}`);
 };
 
-export const composition = async (serveUrl, options, inputProps) => selectComposition({serveUrl, id: 'HkNeonFpv', inputProps, ...options});
+export const composition = async (serveUrl, options, inputProps, id = 'HkNeonFpv') => selectComposition({serveUrl, id, inputProps, ...options});

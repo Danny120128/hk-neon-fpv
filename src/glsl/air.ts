@@ -1,5 +1,5 @@
 import {SHELLS, STARS} from '../film/show';
-import {COMMON} from './common';
+import {COMMON, SWEEP} from './common';
 
 const DEPTH = /* glsl */ `
 uniform sampler2D tG;
@@ -89,6 +89,10 @@ in vec3 position;
 in vec4 aSeed;   // 方向 u v、速度差、随机
 in vec2 aIdx;    // 弹序号、余烬段（100 散落火星，200 升空火尾）
 uniform mat4 uVP;
+uniform mat4 uVP0;      // 本子帧时间片起、止时刻的相机
+uniform mat4 uVP1;
+uniform float uShut;    // 快门开合的渐变：两头暗、中间亮，平均为 1
+uniform float uMirror;
 uniform float uPix;
 uniform float uPxScale;
 uniform vec2 uRes;
@@ -98,6 +102,7 @@ uniform vec4 uShellK[${SHELL_N}]; // 花芯颜色 + 弹型（小数位是升空�
 out vec3 vC;
 out vec2 vS;
 out float vD;
+out float vH;            // 火丝被镜头横着扫过的半宽 ÷ 火丝半宽
 const float RATE = ${FIRE_RATE.toFixed(2)};
 
 vec3 star(vec3 o, vec3 d, float R, float k, float vt, float x) {
@@ -109,7 +114,7 @@ vec3 fall(float a) { return vec3(3.0 * a, -(2.5 * a + 9.0 * a * a), 0.0); }
 
 void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-  vC = vec3(0.0); vS = vec2(0.0); vD = 0.0;
+  vC = vec3(0.0); vS = vec2(0.0); vD = 0.0; vH = 0.0;
   int id = int(aIdx.x + 0.5);
   vec4 S = uShellP[id], C = uShellC[id], K = uShellK[id];
   float kind = floor(K.w + 0.001), rise = fract(K.w + 0.001) * 2.0;
@@ -164,23 +169,25 @@ void main() {
       e = 8.0 * smoothstep(0.45, 0.75, bl) * (1.0 - g / hold);
       r = 0.22;
     } else {
-      float j = aIdx.y, age = j / ${(STARS.segments - 1).toFixed(1)};
+      const float SEG = ${(STARS.segments - 1).toFixed(1)};
+      // 颜色和亮度按顶点算：上一段的尾就是下一段的头，整条火丝没有接缝
+      float j = aIdx.y, je = strobe ? 0.0 : j + 1.0 - position.x, age = je / SEG, head = strobe ? 1.0 : 2.0 * max(1.0 - je, 0.0);
       // 靠近星头的一段分得细：那里正在拐弯下坠
-      float a0 = tail * pow(age, 1.45), a1 = tail * pow((j + 1.0) / ${(STARS.segments - 1).toFixed(1)}, 1.45);
-      float x1 = x - a0, x0 = max(x - a1 * 1.01, 0.0);
+      float a0 = tail * pow(j / SEG, 1.45), a1 = tail * pow((j + 1.0) / SEG, 1.45);
+      float x1 = x - a0, x0 = max(x - a1, 0.0);
       if (x1 <= 0.0) return;
       p1 = star(S.xyz, d, C.w, k, vt, x1) + fall(a0);
       p0 = strobe ? p1 : star(S.xyz, d, C.w, k, vt, x0) + fall(a1);
       float lf = smoothstep(life, life * 0.45, x);
       // 刚离开爆心的一瞬是白热的，马上落回本色；一部分星药烧到后段转成金银色
-      c = mix(base, vec3(1.0, 0.86, 0.64), 0.50 * exp(-x * 9.0) + 0.12 * step(j, 0.5));
+      c = mix(base, vec3(1.0, 0.86, 0.64), 0.50 * exp(-x * 9.0) + 0.12 * min(head, 1.0));
       if (kind == 0.0) c = mix(c, vec3(1.0, 0.72, 0.38), smoothstep(0.9, 1.3, x + 0.5 * q.z) * step(0.62, h1(q.w * 37.0)) * 0.85);
       c = mix(c, ember, smoothstep(0.0, 0.75, age) * (willow || palm ? 0.70 : 0.40));
       c = mix(c, vec3(0.55, 0.055, 0.010), smoothstep(0.60, 1.0, age) * 0.75);
-      float tw = 0.25 + 1.45 * h1(q.w * 91.0 + floor(uTime * 30.0) + j * 3.7);
-      e = lf * mix(1.0, tw, smoothstep(0.25, 1.1, x) * (0.40 + 0.60 * age)) * pow(1.0 - age * 0.95, willow ? 1.15 : 1.8);
+      float tw = 0.25 + 1.45 * h1(q.w * 91.0 + floor(uTime * 30.0) + je * 3.7);
+      e = lf * mix(1.0, tw, smoothstep(0.25, 1.1, x) * (0.40 + 0.60 * age)) * pow(max(1.0 - age * 0.95, 0.0), willow ? 1.15 : 1.8);
       // 星点还挤在一起时单颗压暗：绽开的瞬间是一团有丝缕的火，不是一只白球
-      e *= pow(1.0 - exp(-k * x), 1.35) * (palm ? 8.0 : willow ? 3.6 : 4.8) * (0.35 + 1.1 * q.w * q.w + 0.5 * step(j, 0.5));
+      e *= pow(1.0 - exp(-k * x), 1.35) * (palm ? 8.0 : willow ? 3.6 : 4.8) * (0.35 + 1.1 * q.w * q.w + 0.5 * head);
       r = mix(palm ? 0.60 : 0.26, 0.09, sqrt(age));
       if (strobe) {
         e = 10.0 * lf * smoothstep(0.05, 0.3, x) * smoothstep(0.62, 0.80, h1(q.w * 57.0 + floor(uTime * 22.0 + q.z * 5.0) * 1.3));
@@ -188,18 +195,29 @@ void main() {
       }
     }
   }
-  vec4 a4 = uVP * vec4(p0, 1.0), b4 = uVP * vec4(p1, 1.0);
-  if (a4.w < 0.5 || b4.w < 0.5) return;
-  vec2 sa = a4.xy / a4.w * uRes * 0.5, sb = b4.xy / b4.w * uRes * 0.5;
+  // 镜头在这个时间片里也在动：火丝扫过的是一块平行四边形，直接画出整块面积，相邻子帧严丝合缝。
+  // 只画"某一刻的线"的话，横着甩镜头时 40 个子帧就是 40 根并排的线，像织物的纹路
+  bool cam = uMirror < 0.5, point = p0 == p1;
+  mat4 A = cam ? uVP0 : uVP, B = cam ? uVP1 : uVP;
+  vec4 a0 = A * vec4(p0, 1.0), a1 = B * vec4(p0, 1.0), b0 = A * vec4(p1, 1.0), b1 = B * vec4(p1, 1.0);
+  if (min(min(a0.w, a1.w), min(b0.w, b1.w)) < 0.5) return;
+  vec2 hr = uRes * 0.5, pa0 = a0.xy / a0.w * hr, pa1 = a1.xy / a1.w * hr, pb0 = b0.xy / b0.w * hr, pb1 = b1.xy / b1.w * hr;
+  // 单颗火星没有长度，它的轨迹就是镜头扫过的那一小段
+  vec2 sa = point ? pb0 : 0.5 * (pa0 + pa1), sb = point ? pb1 : 0.5 * (pb0 + pb1);
+  vec2 mv = position.x < 0.5 ? pa1 - pa0 : pb1 - pb0;
   vec2 dl = sb - sa;
   float L = length(dl);
   vec2 t = L > 1e-3 ? dl / L : vec2(0.0, 1.0), n = vec2(-t.y, t.x);
   float dist = distance(p1, uEye);
   r /= dist * uPix;
-  float w = max(r, 0.75 * uPxScale);
-  vec2 s = mix(sa, sb, position.x) + t * (position.x * 2.0 - 1.0) * w * 0.5 + n * position.y * w;
-  gl_Position = vec4(s / (uRes * 0.5), clamp(mix(a4.z / a4.w, b4.z / b4.w, position.x), -1.0, 1.0), 1.0);
-  vC = c * e * min(1.0, r / w);
+  float w = max(r, 0.75 * uPxScale), across = point ? 0.0 : dot(mv, n);
+  // 只有星头和单颗火星要圆头，中间各段首尾相接、不出头
+  float cap = aIdx.y > 50.0 || kind == 3.0 ? 0.5 : aIdx.y < 0.5 ? 0.5 * position.x : 0.0;
+  vec2 s = mix(sa, sb, position.x) + t * (position.x * 2.0 - 1.0) * w * cap
+    + position.y * (n * w + (point ? vec2(0.0) : 0.5 * mv * (across < 0.0 ? -1.0 : 1.0)));
+  gl_Position = vec4(s / hr, clamp(mix(a0.z / a0.w, b0.z / b0.w, position.x), -1.0, 1.0), 1.0);
+  vH = 0.5 * abs(across) / w;
+  vC = c * e * min(1.0, r / w) * (point ? w / (L + w) : 1.0) * (cam ? uShut : 1.0);
   vS = vec2(position.x * 2.0 - 1.0, position.y);
   vD = dist;
 }`;
@@ -210,11 +228,13 @@ ${DEPTH}
 in vec3 vC;
 in vec2 vS;
 in float vD;
+in float vH;
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oS;
+${SWEEP}
 void main() {
   clipDepth(vD);
-  float a = max(1.0 - vS.y * vS.y, 0.0);
+  float a = sweep(vS.y * (1.0 + vH), vH); // 火丝横着被镜头扫过
   oC = vec4(vC * a, 0.0);
   oS = vec4(0.0);
 }`;

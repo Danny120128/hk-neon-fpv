@@ -10,14 +10,14 @@ import {BOKEH_FRAG, CAFE_FRAG} from '../glsl/cafe';
 import {COMPOSITE_FRAG, FULLSCREEN_VERT, MIRROR_SKY_FRAG} from '../glsl/composite';
 import {EMBER_FRAG, EMBER_VERT} from '../glsl/front';
 import {PAINT_FRAG, PAINT_VERT} from '../glsl/paint';
-import {ACCUM_FRAG, DOWN_FRAG, FINAL_FRAG, STREAK_FRAG, UP_FRAG} from '../glsl/post';
+import {ACCUM_FRAG, DOWN_FRAG, FINAL_FRAG, FIT_FRAG, STREAK_FRAG, UP_FRAG} from '../glsl/post';
 import {RAIN_FRAG, RAIN_VERT, SPLASH_FRAG, SPLASH_VERT} from '../glsl/rain';
 import {BOATS, boatAt} from '../world/central';
 import {LightVolume, VOL, volumeUniforms} from '../world/lightVolume';
 import {V3, cross, keyed, norm, smooth, sub} from '../world/math';
 import {Rng} from '../world/rng';
 import {CityScene} from './city';
-import {Culler, Pass, Uniforms, dataTex, halton, target, viewProj} from './gl';
+import {Culler, Pass, Uniforms, dataTex, geometryBytes, halton, target, targetBytes, viewProj} from './gl';
 import {makeBlue, makeNoise} from './noise';
 
 export interface FilmOptions {
@@ -35,6 +35,18 @@ export interface FrameStats {
   samples: number;
   mean: number;
   max: number;
+}
+
+/** 渲染时的临时改动；正式出片一项都不用 */
+export interface Override {
+  samples?: number;
+  /** 固定机位、固定时钟：没有运动模糊的定格 */
+  view?: CameraState;
+  at?: number;
+  /** 指定像素内的采样位置（以像素为单位，中心为 0），代替默认的低差异序列 */
+  aa?: [number, number];
+  /** 子帧编号从几开始，决定这一次用哪一组噪声 */
+  first?: number;
 }
 
 const DROP_BAND = {rain: 17000, splash: 900};
@@ -72,19 +84,22 @@ export class Film {
   /** 茶餐厅一场：窗外街景、明信片画芯、两级散景 */
   private street: Rig | null = null;
   private rtCard: THREE.WebGLRenderTarget | null = null;
-  private rtCafe: THREE.WebGLRenderTarget | null = null;
   private rtBok: THREE.WebGLRenderTarget[] = [];
   private pCafe: Pass | null = null;
   private pBokeh: Pass | null = null;
   private cardKey = '';
+  private over: Override = {};
   private rtAcc: THREE.WebGLRenderTarget;
   private rtOut: THREE.WebGLRenderTarget;
+  /** 高于 1080p 时，光晕链条的起点：画面还原到 1080p 的像素格 */
+  private fit: THREE.WebGLRenderTarget | null = null;
   private down: THREE.WebGLRenderTarget[] = [];
   private up: THREE.WebGLRenderTarget[] = [];
   private streak: THREE.WebGLRenderTarget[] = [];
   private pSky: Pass;
   private pComp: Pass;
   private pAcc: Pass;
+  private pFit: Pass;
   private pDown: Pass;
   private pUp: Pass;
   private pStreak: Pass;
@@ -146,7 +161,7 @@ export class Film {
       uVPa: {value: new THREE.Matrix4()}, uVPb: {value: new THREE.Matrix4()}, uTf: {value: new THREE.Vector3()},
       uPulse: {value: new THREE.Vector4()}, uIgn: {value: new THREE.Vector4(-7, 20, -60, 0)}, uSince: {value: 9}, uKow: {value: new THREE.Vector4()}, uSkyline: {value: new THREE.Vector4(-99, -99, 0, 0)},
       uWet: {value: 1}, uBoat: {value: [0, 1, 2].map(() => new THREE.Vector4())}, uBoatK: {value: BOATS.slice(0, 3).map((b) => b.scale ?? 1)}, uBeams: {value: 0},
-      uShellP: {value: SHELLS.map((x) => new THREE.Vector4(...x.p, x.t))}, uShellC: {value: SHELLS.map((x) => new THREE.Vector4(...x.col, x.r))}, uShellK: {value: SHELLS.map((x) => new THREE.Vector4(...x.core, x.kind + x.rise * 0.5))}, uFire: {value: 0},
+      uShellP: {value: SHELLS.map((x) => new THREE.Vector4(...x.p, x.t))}, uShellC: {value: SHELLS.map((x) => new THREE.Vector4(...x.col, x.r))}, uShellK: {value: SHELLS.map((x) => new THREE.Vector4(...x.core, x.kind + x.rise * 0.5))}, uFire: {value: 0}, uShut: {value: 1},
       uBoxC: {value: new THREE.Vector3()}, uBox: {value: new THREE.Vector3(34, 20, 34)}, uWind: {value: new THREE.Vector3(0.9, -9.2, 0.7)}, uRainGain: {value: 1},
     };
 
@@ -174,21 +189,24 @@ export class Film {
     this.rig = makeRig(this.w, this.h, this.opt.mirrorScale);
     this.rtAcc = target(this.w, this.h, {count: 2, type: THREE.FloatType});
     this.rtOut = target(this.w, this.h, {type: THREE.UnsignedByteType, linear: false});
-    let bw = this.w;
-    let bh = this.h;
-    // 层数随分辨率增加，光晕的画面占比保持不变
-    const levels = Math.max(4, Math.round(Math.log2(this.h / 1080)) + 7);
+    // 光晕、拉丝在不高于 1080p 的画幅上算：4K 与 1080p 走同一套层数和半径，光晕的画面占比与强度才完全一致；草稿尺寸则减层
+    const k = this.cap;
+    let bw = Math.round(this.w * k);
+    let bh = Math.round(this.h * k);
+    if (k < 1) this.fit = target(bw, bh);
+    const levels = Math.max(4, Math.round(Math.log2(bh / 1080)) + 7);
     for (let i = 0; i < levels; i++) {
       bw /= 2;
       bh /= 2;
       this.down.push(target(bw, bh));
       this.up.push(target(bw, bh));
     }
-    for (let i = 0; i < 3; i++) this.streak.push(target(this.w / 4, this.h / 4));
+    for (let i = 0; i < 3; i++) this.streak.push(target((this.w * k) / 4, (this.h * k) / 4));
 
     this.pSky = new Pass(FULLSCREEN_VERT, MIRROR_SKY_FRAG, this.u);
     this.pComp = new Pass(FULLSCREEN_VERT, COMPOSITE_FRAG, this.u);
     this.pAcc = new Pass(FULLSCREEN_VERT, ACCUM_FRAG, {tA: {value: null}, tB: {value: null}, uWeight: {value: 1}}, THREE.CustomBlending);
+    this.pFit = new Pass(FULLSCREEN_VERT, FIT_FRAG, {tA: {value: null}, uTexel: {value: new THREE.Vector2()}});
     this.pDown = new Pass(FULLSCREEN_VERT, DOWN_FRAG, {tA: {value: null}, uTexel: {value: new THREE.Vector2()}, uFirst: {value: 0}, uThresh: {value: 1}});
     this.pUp = new Pass(FULLSCREEN_VERT, UP_FRAG, {tA: {value: null}, tB: {value: null}, uTexel: {value: new THREE.Vector2()}, uMix: {value: 1}, uTint: {value: new THREE.Vector3(1, 1, 1)}});
     this.pStreak = new Pass(FULLSCREEN_VERT, STREAK_FRAG, {tA: {value: null}, uTexel: {value: new THREE.Vector2()}, uFirst: {value: 0}});
@@ -223,6 +241,11 @@ export class Film {
     for (let i = 0; i <= S; i++) strip.push(i / S, -1, 0, i / S, 1, 0);
     for (let i = 0; i < S; i++) idx.push(i * 2, i * 2 + 2, i * 2 + 1, i * 2 + 1, i * 2 + 2, i * 2 + 3);
     this.beams = this.instanced(BEAM_VERT, BEAM_FRAG, BEAMS.length, {aO: [bo, 4], aD: [bd, 4], aC: [bc, 4], aW: [ba, 4]}, strip, idx);
+  }
+
+  /** 高于 1080p 时，只看大形的缓冲（光晕、窗外散景）按这个比例缩回 1080p 的尺寸 */
+  private get cap(): number {
+    return Math.min(1, 1080 / this.h);
   }
 
   private instanced(
@@ -315,13 +338,16 @@ export class Film {
   }
 
   /** 城市的一个子帧：镜像 → 几何缓冲 → 合成 → 雨与空中光效，结果留在 rig.comp */
-  private citySub(rig: Rig, view: (t: number) => CameraState, ts: number, dt: number, clock: (t: number) => number, i: number, frame: number): void {
+  private citySub(
+    rig: Rig, view: (t: number) => CameraState, ts: number, dt: number, clock: (t: number) => number, i: number, frame: number,
+    [ax, ay]: [number, number] = [halton(i + 1, 2) - 0.5, halton(i + 1, 3) - 0.5],
+  ): void {
     const {u, r} = this;
     const t = clock(ts);
     const c = view(t);
     const aspect = rig.w / rig.h;
-    const jx = ((halton(i + 1, 2) - 0.5) * 2) / rig.w;
-    const jy = ((halton(i + 1, 3) - 0.5) * 2) / rig.h;
+    const jx = (ax * 2) / rig.w;
+    const jy = (ay * 2) / rig.h;
     u.uRes.value.set(rig.w, rig.h);
     u.uPxScale.value = rig.h / 1080;
     const near = keyed([[T.clap7, 0.06], [T.central, 0.25], [T.harbour, 0.4]], t);
@@ -330,6 +356,11 @@ export class Film {
 
     u.uTime.value = t;
     u.uFire.value = t >= FIRE_FROM ? 1 : 0;
+    // 焰火的火丝是自己发光的细线，快门若是一刀切，甩镜头时会拖成一条条硬边纸带；像转盘快门那样渐开渐合，拖影两头自然淡出
+    // 取的是这个时间片里的平均值，所以不论拆成几个子帧，总曝光都正好是 1
+    const x = ((ts - frame / FPS) * FPS) / SHUTTER;
+    const half = (dt * FPS) / SHUTTER / 2;
+    u.uShut.value = Math.abs(x) < 0.5 ? 1.5 * (1 - 4 * (x * x + (half * half) / 3)) : 1;
     u.uSub.value = i + (frame % 32) * 47;
     // 波前一帧能冲出半米：让它在一次曝光里只走四分之一的路，火边才咬得住，镜头自身的运动模糊不受影响
     const tf = clock(frame / FPS);
@@ -364,7 +395,8 @@ export class Film {
         fov: 2 * Math.atan(tan * M),
       };
       // 真实世界坐标 (x,y,z) 由镜像相机观察：等价于把世界沿 y=0 翻转；x 再翻一次以保持三角形绕序
-      viewProj(this.vp, {...mc, right: mc.right.map((v) => -v)}, aspect, near, far, 0, 0);
+      // 与主画面同步做子像素抖动，倒影里的细灯管才会跟着子帧一起抗锯齿
+      viewProj(this.vp, {...mc, right: mc.right.map((v) => -v)}, aspect, near, far, (ax * 2) / rig.mir.width, (ay * 2) / rig.mir.height);
       u.uVPmir.value.copy(this.vp);
       u.uVPmir.value.elements.forEach((_: number, k: number, e: number[]) => { if (k % 4 === 0) e[k] = -e[k]; });
       u.uVP.value.copy(this.vp);
@@ -443,6 +475,14 @@ export class Film {
     let src: THREE.Texture = this.rtAcc.textures[0];
     let sw = this.w;
     let sh = this.h;
+    if (this.fit) {
+      sw = this.fit.width;
+      sh = this.fit.height;
+      this.pFit.mat.uniforms.tA.value = src;
+      this.pFit.mat.uniforms.uTexel.value.set(0.25 / sw, 0.25 / sh);
+      this.pFit.render(r, this.fit);
+      src = this.fit.texture;
+    }
     this.down.forEach((rt, i) => {
       d.tA.value = src;
       d.uTexel.value.set(1 / sw, 1 / sh);
@@ -501,24 +541,25 @@ export class Film {
   }
 
   /** 渲染一帧到 rtOut；返回真正使用的子帧数 */
-  render(frame: number, override?: {samples?: number; view?: CameraState; at?: number}): number {
+  render(frame: number, override: Override = {}): number {
     const t = frame / FPS;
-    const n = override?.samples ?? samplesForFrame(frame, this.opt.base, this.opt.max);
-    if (t >= T.release - 1e-6 && !override?.view) this.renderCafe(frame, n);
-    else this.renderCity(frame, n, this.rtOut, 'film', override);
+    const n = override.samples ?? samplesForFrame(frame, this.opt.base, this.opt.max);
+    this.over = override;
+    if (t >= T.release - 1e-6 && !override.view) this.renderCafe(frame, n);
+    else this.renderCity(frame, n, this.rtOut, 'film');
     return n;
   }
 
-  private renderCity(frame: number, n: number, out: THREE.WebGLRenderTarget, mode: 'film' | 'card', o?: {view?: CameraState; at?: number}): void {
+  private renderCity(frame: number, n: number, out: THREE.WebGLRenderTarget, mode: 'film' | 'card'): void {
     const t = frame / FPS;
-    const at = o?.at;
+    const {at, view: fixed, first = 0, aa} = this.over;
     const clock = at !== undefined ? () => at : cityTime;
-    const view = o?.view ? () => o.view as CameraState : cameraAt;
+    const view = fixed ? () => fixed : cameraAt;
     this.prepare(clock(t), frame);
     this.clear(this.rtAcc, [[0, 0, 0, 0], [0, 0, 0, 0]]);
     const span = SHUTTER / FPS;
     for (let i = 0; i < n; i++) {
-      this.citySub(this.rig, view, t + span * ((i + 0.5) / n - 0.5), span / n, clock, i, frame);
+      this.citySub(this.rig, view, t + span * ((i + 0.5) / n - 0.5), span / n, clock, first + i, frame, aa);
       this.accumulate(this.rig.comp, n);
     }
     this.post(clock(t), frame, out, mode);
@@ -528,17 +569,17 @@ export class Film {
   private renderCafe(frame: number, n: number): void {
     const {r, w, h} = this;
     if (!this.pCafe) this.buildCafe();
-    const [pCafe, pBokeh, street, rtCard, rtCafe] = [this.pCafe, this.pBokeh, this.street, this.rtCard, this.rtCafe] as [Pass, Pass, Rig, THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
+    const [pCafe, pBokeh, street, rtCard] = [this.pCafe, this.pBokeh, this.street, this.rtCard] as [Pass, Pass, Rig, THREE.WebGLRenderTarget];
     const t = frame / FPS;
     const span = SHUTTER / FPS;
 
     // 时钟停住之后画芯只算一次。统一用同一个帧号做随机种子，从哪一帧开始渲都得到同一张照片
     const still = Math.ceil(FROZEN_AT * FPS) + 1;
     const src = Math.min(frame, still);
-    const key = `${src}/${n}`;
-    if (this.cardKey !== (src === still ? `${still}` : key)) {
+    const key = `${src}/${src < still ? n : ''}/${this.over.first ?? ''}`;
+    if (this.cardKey !== key) {
       this.renderCity(src, n, rtCard, 'card');
-      this.cardKey = src === still ? `${still}` : key;
+      this.cardKey = key;
     }
 
     // 窗外：同一座城市、同一套着色器，二楼机位
@@ -571,28 +612,32 @@ export class Film {
       const x = t + span * ((i + 0.5) / n - 0.5);
       const k = cafeCamera(x);
       c.uTime.value = x;
-      c.uSub.value = i + (frame % 32) * 47;
+      const j = (this.over.first ?? 0) + i;
+      c.uSub.value = j + (frame % 32) * 47;
       c.uCP.value.set(...k.pos);
       c.uCR.value.set(...k.right);
       c.uCU.value.set(...k.up);
       c.uCF.value.set(...k.fwd);
       c.uCL.value.set(k.tan, w / h, k.focus, k.lens);
-      c.uJit.value.set((halton(i + 1, 2) - 0.5) * k.jitter, (halton(i + 1, 3) - 0.5) * k.jitter);
+      const [ax, ay] = this.over.aa ?? [halton(j + 1, 2) - 0.5, halton(j + 1, 3) - 0.5];
+      c.uJit.value.set(ax * k.jitter, ay * k.jitter);
       c.uLit.value = k.lit;
-      pCafe.render(r, rtCafe);
-      this.accumulate(rtCafe, n);
+      // 城市通道这时已经画完，借它的合成缓冲来放子帧
+      pCafe.render(r, this.rig.comp);
+      this.accumulate(this.rig.comp, n);
     }
     this.post(t, frame, this.rtOut, 'cafe');
   }
 
   private buildCafe(): void {
     const {w, h} = this;
-    this.street = makeRig(w / 2, h / 2, 0.62);
+    // 窗外的街景只用来虚化：源画面不必超过 1080p 出片时的尺寸，散景圆斑里的取样点才一样密
+    const k = this.cap;
+    this.street = makeRig((w * k) / 2, (h * k) / 2, 0.62);
     this.rtCard = target(w, h);
     this.rtCard.texture.generateMipmaps = true;
     this.rtCard.texture.minFilter = THREE.LinearMipmapLinearFilter;
-    this.rtCafe = target(w, h, {count: 2, linear: false});
-    this.rtBok = [target(w / 4, h / 4), target(w / 4, h / 4), target(w / 8, h / 8)];
+    this.rtBok = [target((w * k) / 4, (h * k) / 4), target(w / 4, h / 4), target(w / 8, h / 8)];
     const v3 = (): THREE.IUniform => ({value: new THREE.Vector3()});
     const cells = this.city.cafeCells;
     this.pBokeh = new Pass(FULLSCREEN_VERT, BOKEH_FRAG, {tA: {value: null}, uRad: {value: new THREE.Vector2()}, uBoost: {value: 0}});
@@ -605,12 +650,25 @@ export class Film {
     });
   }
 
-  /** 同步读回像素（readPixels 会强制等待全部绘制命令完成），转成自上而下的 RGBA */
+  private raw = new Uint8Array(0);
+  private flipped = new Uint8ClampedArray(0);
+  /**
+   * 同步读回像素（readPixels 会强制等待全部绘制命令完成），转成自上而下的 RGBA。
+   * 两块缓冲反复使用：4K 一帧要 66 MB，每帧新分配的话，几十帧之后内存全看垃圾回收的脸色。返回的数组到下一次 read() 之前有效
+   */
   read(): {pixels: Uint8ClampedArray; stats: Omit<FrameStats, 'frame' | 'samples'>} {
     const {w, h} = this;
-    const buf = new Uint8Array(w * h * 4);
+    if (this.raw.length !== w * h * 4) {
+      this.raw = new Uint8Array(w * h * 4);
+      this.flipped = new Uint8ClampedArray(w * h * 4);
+    }
+    const {raw: buf, flipped: out} = this;
     this.r.readRenderTargetPixels(this.rtOut, 0, 0, w, h, buf);
-    const out = new Uint8ClampedArray(w * h * 4);
+    // 显存不够时 WebGL 不会抛异常，只留一个错误码；读回缓冲里还是上一帧的内容，不查就会悄悄多出一张重复帧
+    const gl = this.r.getContext();
+    for (let e = gl.getError(); e !== gl.NO_ERROR; e = gl.getError()) {
+      if (e === gl.OUT_OF_MEMORY || e === gl.CONTEXT_LOST_WEBGL) throw new Error(`${e === gl.OUT_OF_MEMORY ? '显存不足' : '显卡上下文丢失（多半是显存不足）'}，画面缓冲共需 ${Math.round(this.gpuBytes / 2 ** 20)} MB`);
+    }
     const row = w * 4;
     let sum = 0;
     let max = 0;
@@ -621,6 +679,17 @@ export class Film {
       if (l > max) max = l;
     }
     return {pixels: out, stats: {mean: sum / Math.ceil(out.length / (4 * 37)), max}};
+  }
+
+  /** 当前占用的显存（字节）：全部渲染目标、贴图、几何，加上画布自己的前后两块缓冲；不含浏览器本身的开销 */
+  get gpuBytes(): number {
+    const rigs = [this.rig, this.street].flatMap((x) => (x ? [x.mir, x.g, x.comp] : []));
+    const rts = [...rigs, this.rtAcc, this.rtOut, this.fit, this.rtCard, ...this.rtBok, ...this.down, ...this.up, ...this.streak].filter((x) => x !== null);
+    const tex = [this.city.atlas, this.signTex, this.u.uNoise.value, this.u.uBlue.value, ...this.volTex] as THREE.DataTexture[];
+    const scenes = [this.city.solid, this.city.ground, this.rain, this.splash, this.spray, this.embers, this.beams, this.fire];
+    return rts.reduce((s, x) => s + targetBytes(x), 0)
+      + tex.reduce((s, x) => s + ((x.image.data as ArrayBufferView | null)?.byteLength ?? 0), 0)
+      + scenes.reduce((s, x) => s + geometryBytes(x), 0) + this.w * this.h * 8;
   }
 
   get worldInfo(): string {

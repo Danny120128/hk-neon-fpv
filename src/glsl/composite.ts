@@ -51,7 +51,6 @@ uniform mat4 uVP;
 uniform mat4 uVP0;        // 本子帧时间片起、止时刻的相机
 uniform mat4 uVP1;
 uniform vec2 uRes;
-uniform float uPxScale;   // 输出高度 / 1080，保证 4K 与 1080p 笔触一致
 uniform float uDraw;      // 开场起稿进度 0..1
 uniform float uBoil;      // 线条抖动的离散步
 uniform float uInk;       // 预爆墨晕半径（米），<0 关闭

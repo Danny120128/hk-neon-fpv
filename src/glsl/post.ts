@@ -27,6 +27,16 @@ void main() {
   o1 = b * uWeight;
 }`;
 
+/** 高于 1080p 时先把画面还原到 1080p 的像素格，光晕与拉丝从这里起步：半径、强度都与 1080p 出片完全相同 */
+export const FIT_FRAG = /* glsl */ `
+${HEAD}
+uniform sampler2D tA;
+uniform vec2 uTexel;     // 一个输出像素的四分之一
+void main() {
+  o = 0.25 * (textureLod(tA, vUv + uTexel, 0.0) + textureLod(tA, vUv - uTexel, 0.0)
+            + textureLod(tA, vUv + vec2(uTexel.x, -uTexel.y), 0.0) + textureLod(tA, vUv + vec2(-uTexel.x, uTexel.y), 0.0));
+}`;
+
 /** 13 点下采样（首级带 Karis 加权压制闪点） */
 export const DOWN_FRAG = /* glsl */ `
 ${HEAD}
@@ -110,14 +120,42 @@ vec3 oetf(vec3 c) {
 uint pcg(uint v) { uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
 float rnd(ivec2 p, uint k) { return float(pcg(uint(p.x) + pcg(uint(p.y) + pcg(uint(uFrame) * 7u + k))) & 0xffffffu) / 16777216.0; }
 
+/** 三次 B 样条放大：光晕缓冲在 4K 里要放大四倍，双线性会在小灯周围留下菱形 */
+vec3 soft(sampler2D t, vec2 uv) {
+  if (uPxScale < 1.01) return textureLod(t, uv, 0.0).rgb;
+  vec2 n = vec2(textureSize(t, 0)), p = uv * n - 0.5, f = fract(p), e = 1.0 - f;
+  vec2 w0 = e * e * e / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, g0 = w0 + w1, g1 = 1.0 - g0;
+  vec2 a = (floor(p) - 0.5 + w1 / g0) / n, b = (floor(p) + 1.5 + w3 / g1) / n;
+  return (textureLod(t, a, 0.0).rgb * g0.x + textureLod(t, vec2(b.x, a.y), 0.0).rgb * g1.x) * g0.y
+       + (textureLod(t, vec2(a.x, b.y), 0.0).rgb * g0.x + textureLod(t, b, 0.0).rgb * g1.x) * g1.y;
+}
+/** 胶片颗粒：颗粒大小按画面高度走。4K 里一粒占四个像素，粒与粒之间平滑过渡，放大看也不是方块 */
+float grain(uint k) {
+  float s = max(uPxScale, 0.35);
+  vec2 p = gl_FragCoord.xy / s - 0.5, f = s > 1.01 ? fract(p) : vec2(0.0);
+  ivec2 i = s > 1.01 ? ivec2(floor(p)) : ivec2(gl_FragCoord.xy / s);
+  if (s <= 1.01) return rnd(i, k) - 0.5;
+  vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+  vec4 g = vec4(rnd(i, k), rnd(i + ivec2(1, 0), k), rnd(i + ivec2(0, 1), k), rnd(i + ivec2(1), k)) - 0.5;
+  return dot(g, w) / length(w); // 除以权重的模长，插值之后颗粒的强弱不变
+}
+
 void main() {
   vec2 q = vUv - 0.5;
   float r2 = dot(q * vec2(uRes.x / uRes.y, 1.0), q * vec2(uRes.x / uRes.y, 1.0));
   vec2 ca = q * r2 * uCa;
-  vec4 h = textureLod(tHdr, vUv, 0.0);
-  vec3 hdr = vec3(textureLod(tHdr, vUv + ca, 0.0).r, h.g, textureLod(tHdr, vUv - ca, 0.0).b);
-  vec3 bl = vec3(textureLod(tBloom, vUv + ca, 0.0).r, textureLod(tBloom, vUv, 0.0).g, textureLod(tBloom, vUv - ca, 0.0).b);
-  vec3 st = textureLod(tStreak, vUv, 0.0).rgb;
+  // 横向色差：从蓝端到红端连续取样，边缘的细灯晕开成一小段柔和的光谱。
+  // 只在红、绿、蓝三个位置各取一点的话，线条会裂成三个硬重影，4K 下像彩色条纹
+  vec3 hdr = vec3(0.0), ws = vec3(0.0);
+  for (int i = 0; i < 9; i++) {
+    float x = float(i) / 4.0 - 1.0;
+    vec3 w = max(1.0 - abs(x - vec3(0.6, 0.0, -0.6)) / 0.65, 0.0);
+    hdr += textureLod(tHdr, vUv + ca * x, 0.0).rgb * w;
+    ws += w;
+  }
+  hdr /= ws;
+  vec3 bl = vec3(soft(tBloom, vUv + ca * 0.6).r, soft(tBloom, vUv).g, soft(tBloom, vUv - ca * 0.6).b);
+  vec3 st = soft(tStreak, vUv);
   hdr = hdr + bl * uBloom + st * vec3(0.30, 0.34, 0.42) * uStreak;
   hdr *= uExposure * (1.0 + uFlash);
   // 镜头暗角只压彩色世界，画纸有自己的暗部
@@ -134,8 +172,7 @@ void main() {
   if (uLinearOut > 0.5) { o = vec4(c, 1.0); return; }
   c = oetf(clamp(c, 0.0, 1.0));
   // 胶片颗粒：中间调最明显
-  ivec2 gp = ivec2(gl_FragCoord.xy / max(uPxScale, 0.35));
-  float g = rnd(gp, 1u) + rnd(gp, 2u) - 1.0;
+  float g = grain(1u) + grain(2u);
   float l = dot(c, vec3(0.3, 0.6, 0.1));
   c += g * uGrain * (0.35 + 1.3 * l * (1.0 - l) * 2.0);
   c += (rnd(ivec2(gl_FragCoord.xy), 3u) - 0.5) / 255.0;

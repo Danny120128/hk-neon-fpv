@@ -1,5 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -26,12 +27,38 @@ export const samples = (base, max) => {
   return {base: Math.round(a), max: Math.round(b)};
 };
 
-export const nvidia = () => {
+const smi = (fields, unit = '') => {
   try {
-    return execFileSync('nvidia-smi', ['--query-gpu=name,driver_version,memory.total', '--format=csv,noheader'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim().split('\n')[0] || null;
+    return execFileSync('nvidia-smi', [`--query-gpu=${fields}`, `--format=csv,noheader${unit}`], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim().split('\n')[0] || null;
   } catch {
     return null;
   }
+};
+export const nvidia = () => smi('name,driver_version,memory.total');
+/** 第一张卡的空闲显存（MB）；读不到返回 null */
+export const vramFree = () => Number(smi('memory.free', ',nounits')) || null;
+
+/** 还能用多少内存（MB）。容器里 os.freemem() 报的是宿主机的，真正的上限在 cgroup 里 */
+export const memoryFree = () => {
+  const read = (f) => {
+    try {
+      return fs.readFileSync(f, 'utf8').trim();
+    } catch {
+      return '';
+    }
+  };
+  const host = Number(/MemAvailable:\s+(\d+)/.exec(read('/proc/meminfo'))?.[1]) / 1024 || os.freemem() / 2 ** 20;
+  for (const [max, now, stat] of [
+    ['/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory.current', '/sys/fs/cgroup/memory.stat'],
+    ['/sys/fs/cgroup/memory/memory.limit_in_bytes', '/sys/fs/cgroup/memory/memory.usage_in_bytes', '/sys/fs/cgroup/memory/memory.stat'],
+  ]) {
+    const limit = Number(read(max)); // 没设上限时写的是 "max"，或一个大得离谱的数
+    if (!(limit > 0) || limit > 2 ** 50) continue;
+    // 文件缓存随时可以让出来，不算占用
+    const cache = Number(/^(?:total_)?inactive_file (\d+)/m.exec(read(stat))?.[1] ?? 0);
+    return Math.min(host, (limit - Number(read(now)) + cache) / 2 ** 20);
+  }
+  return host;
 };
 
 /** BROWSER 指定优先；其次用沙箱预装的 Chromium；都没有就让 Remotion 自己下载 */

@@ -2,6 +2,7 @@ import {CalculateMetadataFunction, Composition, Still} from 'remotion';
 import {DURATION, FPS} from '../film/timeline';
 import {FilmComposition, FilmProps} from './FilmComposition';
 import {Probe} from './Probe';
+import {ScaleCheck, ScaleCheckProps} from './ScaleCheck';
 
 /** 默认 1080p；REMOTION_RES=4k 时 Studio 与命令行都切到 3840×2160 */
 const is4k = /^(4k|uhd|2160p?)$/i.test(process.env.REMOTION_RES ?? '');
@@ -26,5 +27,15 @@ export const Root: React.FC = () => (
       calculateMetadata={metadata}
     />
     <Still id="Probe" component={Probe} width={64} height={64} />
+    <Composition
+      id="ScaleCheck"
+      component={ScaleCheck}
+      width={1920}
+      height={1080}
+      fps={FPS}
+      durationInFrames={Math.round(DURATION * FPS)}
+      defaultProps={{width: 1920, height: 1080, split: 2, samples: 1}}
+      calculateMetadata={({props}: {props: ScaleCheckProps}) => ({width: props.width, height: props.height})}
+    />
   </>
 );

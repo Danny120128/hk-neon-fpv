@@ -14,6 +14,7 @@ ${WAVE}
 ${REFLECT}
 ${RIPPLE}
 uniform float uPix;
+uniform float uPxScale;
 uniform vec4 uPulse;
 uniform vec4 uIgn;
 uniform vec4 uBoat[3]; // 船位 xz + 航向 xz

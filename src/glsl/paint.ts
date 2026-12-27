@@ -1,4 +1,4 @@
-import {COMMON, WAVE} from './common';
+import {COMMON, SWEEP, WAVE} from './common';
 import {TRAIL} from '../film/wave';
 
 /**
@@ -11,6 +11,7 @@ uniform vec4 uTrail[TN]; // 核走过的位置（新 → 旧），w = 该点的�
 uniform vec4 uComet;     // 总亮度、核半径、点燃冲量、近场光强度
 uniform vec3 uCometV;    // 飞行方向
 uniform float uPix;      // 1 米外一个像素的大小
+uniform float uPxScale;  // 输出高度 / 1080，保证 4K 与 1080p 笔触一致
 
 const vec3 GOLD = vec3(1.0, 0.40, 0.045);
 const vec3 MAGENTA = vec3(1.0, 0.018, 0.34);
@@ -51,7 +52,7 @@ vec4 comet(vec3 ro, vec3 rd, float tmax) {
     e += mix(GOLD * 1.7, MAGENTA * 1.5, smoothstep(0.03, 0.26, g + 0.35 * (tear - 0.5))) * body * fade * 1.9;
     cov = max(cov, sat(body * fade * 2.0));
     // 五股拧在一起的浓颜料：两股熔金、三股洋红，各自粗细和转速都不同
-    float px = z * uPix;
+    float px = z * uPix * uPxScale; // 1080p 的一个像素：再细的丝也不窄于它
     for (int i = 0; i < 5; i++) {
       float fi = float(i);
       bool au = i == 0 || i == 3;
@@ -118,9 +119,12 @@ uniform mat4 uVP1;
 uniform vec3 uT;
 uniform vec2 uRes;
 uniform float uPix;
+uniform float uPxScale;
+uniform float uShut;       // 快门开合的渐变，光迹两头自然收尖
 out vec3 vCol;
 out vec2 vS;
 out float vD;
+flat out float vH;      // 这个时间片走过的半程 ÷ 液滴半径
 vec3 at(float x) {
   const float k = 2.6;
   vec3 p = aA.xyz + aB.xyz * (1.0 - exp(-k * x)) / k;
@@ -129,7 +133,7 @@ vec3 at(float x) {
 }
 void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-  vCol = vec3(0.0); vS = vec2(0.0); vD = 0.0;
+  vCol = vec3(0.0); vS = vec2(0.0); vD = 0.0; vH = 0.0;
   float x = uT.z - aA.w, life = 0.30 + 0.75 * aB.w;
   if (x < 0.0 || x > life) return;
   vec3 pm = at(x);
@@ -144,14 +148,15 @@ void main() {
   float h = fract(aB.w * 37.7);
   float dist = distance(pm, uEye);
   float r = mix(0.006, 0.030, h * h * h * h) / (dist * uPix) * smoothstep(0.5, 2.8, dist);
-  float w = max(r, 0.9);
+  float w = max(r, 0.9 * uPxScale);
   vec2 s = mix(sa, sb, position.x) + t * (position.x * 2.0 - 1.0) * w + n * position.y * w;
   gl_Position = vec4(s / (uRes * 0.5), 0.0, 1.0);
-  vS = vec2(position.x * 2.0 - 1.0, position.y);
+  vH = 0.5 * L / w;
+  vS = vec2((position.x * 2.0 - 1.0) * (1.0 + vH), position.y);
   vD = dist;
   float hot = exp(-x * 5.5);
   vec3 c = fract(aB.w * 91.3) < 0.46 ? mix(vec3(1.0, 0.36, 0.04), vec3(1.0, 0.72, 0.34), hot) : vec3(1.0, 0.02, 0.36);
-  vCol = c * (r / w) * (2.0 * w) / (L + 2.0 * w) * (7.0 + 16.0 * hot) * (1.0 - x / life);
+  vCol = c * (r / w) * uShut * (7.0 + 16.0 * hot) * (1.0 - x / life);
 }`;
 
 export const PAINT_FRAG = /* glsl */ `
@@ -161,11 +166,13 @@ uniform sampler2D tG;
 in vec3 vCol;
 in vec2 vS;
 in float vD;
+flat in float vH;
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oS;
+${SWEEP}
 void main() {
   if (vD > texelFetch(tG, ivec2(gl_FragCoord.xy), 0).z) discard;
-  float a = max(1.0 - vS.y * vS.y, 0.0) * smoothstep(1.0, 0.25, abs(vS.x));
-  oC = vec4(vCol * a * 1.4, 0.0);
+  float a = max(1.0 - vS.y * vS.y, 0.0) * sweep(vS.x, vH);
+  oC = vec4(vCol * a * 1.31, 0.0);
   oS = vec4(0.0);
 }`;

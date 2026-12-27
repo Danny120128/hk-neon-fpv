@@ -4,11 +4,14 @@
 #
 #   bash render_runpod.sh              1080p 成片：20–40 次子采样，附自检
 #   RES=4k bash render_runpod.sh       4K 成片
-#   bash render_runpod.sh --check      只配环境、验证硬件 WebGL、渲一帧测速
-#   bash render_runpod.sh --preview    用显卡渲 5 张定格到 previews/
+#   bash render_runpod.sh --check      只配环境、验证硬件 WebGL、满采样试渲两帧，报告显存峰值（可配 RES=4k）
+#   bash render_runpod.sh --preview    用显卡渲 7 张定格到 previews/
 #
 # 可选变量：SAMPLES=20,40  CONCURRENCY=2  CRF=11  GL=angle-egl|vulkan|angle
 # 中途断线：原样再跑一遍，已经落盘的帧会直接沿用。
+#
+# 显存：4K 一个浏览器的画面缓冲约 1 GB，加上驱动和页面合成按 2 GB 估；默认两路并行，24 GB 与 32 GB 的卡都绰绰有余。
+# 空闲显存或内存不够时自动减到一路；中途崩溃也会先减一路、把没渲完的帧排回去接着干。
 #
 # 说明：WebGL 走的是驱动里的图形库（EGL / Vulkan），不是 CUDA。有些镜像只挂载了 CUDA 部分，
 # 第 4 步会检查，缺了就按当前驱动版本补上用户态图形库，不动内核模块，也不碰宿主机挂进来的文件。
@@ -21,7 +24,7 @@ case "${1:-}" in
   '' | --final) ;;
   --check) MODE=check ;;
   --preview) MODE=preview ;;
-  -h | --help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h | --help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "未知参数 $1（可用 --check / --preview / --help）" >&2; exit 64 ;;
 esac
 
@@ -53,10 +56,16 @@ DRIVER="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | first | 
 [[ "$DRIVER" =~ ^[0-9]+(\.[0-9]+)+$ ]] || die "读不到驱动版本：$DRIVER"
 info "$GPU，驱动 $DRIVER"
 
-need=4
-case "${RES:-1080p}" in 4k | 4K | uhd | UHD | 2160p | 3840x2160) need=14 ;; esac
+# 一个浏览器至少要的显存（MB）、整个 PNG 序列加成片要的磁盘（G）
+vneed=800 need=4
+case "${RES:-1080p}" in 4k | 4K | uhd | UHD | 2160p | 3840x2160) vneed=2100 need=14 ;; esac
+vram() { nvidia-smi --query-gpu="memory.$1" --format=csv,noheader,nounits 2>/dev/null | first | tr -dc '0-9'; }
+VFREE="$(vram free)"
+[ -n "$VFREE" ] || die "读不到空闲显存"
+[ "$VFREE" -ge "$vneed" ] || die "空闲显存只剩 ${VFREE} MB，${RES:-1080p} 至少要 ${vneed} MB。先用 nvidia-smi 看看是谁占着"
 free="$(df -BG --output=avail . | tail -n1 | tr -dc '0-9')"
 [ "$free" -ge "$need" ] || die "磁盘只剩 ${free}G，${RES:-1080p} 的 PNG 序列大约要 ${need}G，请把 Container Disk 调大"
+info "空闲显存 ${VFREE} MB，磁盘 ${free}G，/dev/shm $(df -h --output=size /dev/shm 2>/dev/null | tail -n1 | tr -d ' ' || true)（浏览器已设为不用它，小也没关系）"
 
 # ───────────────────────── 2. 系统依赖 ─────────────────────────
 step "系统依赖"
@@ -177,20 +186,39 @@ if ! REQUIRE_GPU=1 npm run -s gpu-probe; then
 fi
 
 # ───────────────────────── 6. 渲染 ─────────────────────────
+# 渲染期间每秒看一次显存，留下峰值
+PEAK="$(mktemp)"
+watch_vram() {
+  local top=0 now
+  while :; do
+    now="$(vram used || true)"
+    if [ "${now:-0}" -gt "$top" ]; then top="$now"; echo "$top" >"$PEAK"; fi
+    sleep 1
+  done
+}
+watch_vram &
+WATCH=$!
+trap 'kill "$WATCH" 2>/dev/null || true; rm -f "$PEAK"' EXIT
+peak() { info "显存峰值 $(cat "$PEAK") MB / 共 $(vram total) MB（含渲染前已被占用的部分）"; }
+
 case "$MODE" in
   check)
-    step "满采样试渲一帧（第 70 帧，色彩炸开，40 次子采样）"
-    FRAMES=70 npm run -s render:final
+    # 第 70 帧：色彩炸开，40 次子采样，画面最重；第 440 帧：茶餐厅，缓冲最多。两个浏览器同时渲，量到的就是全片的显存峰值
+    step "满采样试渲两帧 ${RES:-1080p}（第 70、440 帧同时进行）"
+    FRAMES=70,440 CHUNK=1 npm run -s render:final
+    peak
     echo
-    echo "环境就绪。正式出片：bash render_runpod.sh"
+    echo "环境就绪。正式出片：${RES:+RES=$RES }bash render_runpod.sh"
     ;;
   preview)
     step "渲染定格"
     npm run -s preview-frames
+    peak
     ;;
   final)
     step "满采样出片 ${RES:-1080p}"
     npm run -s render:final
+    peak
     echo
     ls -lh out/*.mp4
     ;;

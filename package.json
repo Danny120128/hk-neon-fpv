@@ -13,6 +13,7 @@
     "gpu-probe": "node scripts/render.mjs probe",
     "check:path": "tsx scripts/check-path.ts",
     "check:sync": "tsx scripts/check-sync.ts",
+    "check:scale": "node scripts/check-scale.mjs",
     "typecheck": "tsc --noEmit",
     "audio": "node scripts/prepare-audio.mjs",
     "beats": "node scripts/analyze-beats.mjs",

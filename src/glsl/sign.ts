@@ -47,6 +47,7 @@ uniform sampler2D uAtlas;
 uniform sampler2D uSignTex;
 uniform float uMirror;
 uniform float uPix;
+uniform float uPxScale;
 uniform float uBeat;
 in vec3 vP;
 in vec3 vN;
@@ -74,7 +75,7 @@ float sdBox(vec2 p, vec2 b) {
   vec2 q = abs(p) - b;
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
 }
-/** 灯管截面：芯白、边缘回到气体本色；窄于一个像素时保持总能量 */
+/** 灯管截面：芯白、边缘回到气体本色；窄于一个像素时保持总能量。px 是 1080p 的一个像素，4K 下灯管才不会变细 */
 vec4 tube(float d, float r, float px, vec3 c, float I) {
   float w = max(r, px * 0.75);
   float x = d / w;
@@ -92,7 +93,7 @@ void main() {
   vec3 V = normalize(uEye - vP);
   float nv = abs(dot(N, V));
   float dist = distance(vP, uEye);
-  float px = dist * uPix / max(nv, 0.2);
+  float px = dist * uPix / max(nv, 0.2), px1 = px * uPxScale;
   float seed = h1(id * 1.37 + 0.5);
 
   if (layer == 0) {
@@ -113,7 +114,7 @@ void main() {
       float rim = smoothstep(0.075 + px, 0.075 - px, edge);
       c = mix(c, vPanel * E * 1.2 + vec3(0.02), rim);
       c = mix(c * 0.02 + vPanel * E * 0.6, c, sat(I * 3.0));
-      if (style == 2) c += vCol * I * 2.6 * smoothstep(0.035 + px, 0.0, abs(edge - 0.13)) * 0.6;
+      if (style == 2) c += vCol * I * 2.6 * smoothstep(0.035 + px1, 0.0, abs(edge - 0.13)) * 0.6;
       emit(c, N, mix(0.92, 0.25, rim), 0.6);
       return;
     }
@@ -133,7 +134,7 @@ void main() {
     float ring2 = abs(edge - 0.155);
     bool bulbs = seed > 0.7 && min(b.x, b.y) > 0.55;
     float r = 0.0135;
-    vec4 t1 = tube(ring, r, px, vCol, I * 7.5);
+    vec4 t1 = tube(ring, r, px1, vCol, I * 7.5);
     float glow = exp(-ring / 0.05) * 0.8 + exp(-abs(edge - 0.1) / 0.24) * 0.2;
     if (bulbs) {
       // 跑马灯泡：沿周长排布，按半拍跳格
@@ -143,15 +144,15 @@ void main() {
       vec2 q = vec2((fract(n) - 0.5) * 0.17, edge - 0.17);
       float dd = length(q);
       vec3 warm = vec3(1.0, 0.62, 0.22);
-      c += warm * I * on * (9.0 * smoothstep(0.036 + px, 0.018, dd) * min(1.0, 0.03 / px) + 0.35 * exp(-dd / 0.05));
+      c += warm * I * on * (9.0 * smoothstep(0.036 + px1, 0.018, dd) * min(1.0, 0.03 / px1) + 0.35 * exp(-dd / 0.05));
       glow *= 0.8;
     } else {
-      vec4 t2 = tube(ring2, r * 0.8, px, vCol, I * 4.0);
+      vec4 t2 = tube(ring2, r * 0.8, px1, vCol, I * 4.0);
       c = mix(c, t2.rgb, t2.a);
     }
     c += vCol * I * glow * (0.35 + 6.0 * lum(alb));
     c = mix(c, t1.rgb, t1.a);
-    float ink = smoothstep(0.02 + px, 0.006, abs(edge - 0.1)) + 0.55 * smoothstep(0.015 + px, 0.004, abs(edge - 0.16));
+    float ink = smoothstep(0.02 + px1, 0.006, abs(edge - 0.1)) + 0.55 * smoothstep(0.015 + px1, 0.004, abs(edge - 0.16));
     emit(c, N, sat(0.86 - 0.7 * ink - 0.16 * grime), 0.35);
     return;
   }
@@ -206,10 +207,10 @@ void main() {
     inkw = a;
   } else {
     float r = max(0.016 * em, 0.012);
-    t = tube(abs(sd - 0.004 * em), r, px, vCol, I * 9.0);
+    t = tube(abs(sd - 0.004 * em), r, px1, vCol, I * 9.0);
     // 空心架招牌再补一圈内描边，远看笔画更饱满
     if (style == 4) {
-      vec4 t2 = tube(abs(sd - 0.052 * em), r * 0.85, px, vCol, I * 6.5);
+      vec4 t2 = tube(abs(sd - 0.052 * em), r * 0.85, px1, vCol, I * 6.5);
       if (t2.a > t.a) t = t2;
     }
     inkw = t.a;

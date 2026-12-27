@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 出片入口。
- *   node scripts/render.mjs preview   5 张 1080p 定格 → previews/
+ *   node scripts/render.mjs preview   7 张 1080p 定格 → previews/
  *   node scripts/render.mjs draft     480×270 @15fps 动态草稿 → out/draft.mp4
  *   node scripts/render.mjs final     20–40 次子采样成片 → out/hk-neon-fpv-<分辨率>.mp4，附自检
  *   node scripts/render.mjs probe     只报告 WebGL 跑在什么硬件上
@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {renderFrames} from '@remotion/renderer';
-import {ROOT, ffmpeg, human, rel, resolution, samples} from './lib/env.mjs';
+import {ROOT, ffmpeg, human, memoryFree, rel, resolution, samples, vramFree} from './lib/env.mjs';
 import {composition, makeBundle, pickBackend} from './lib/remotion.mjs';
 import {verify} from './verify.mjs';
 
@@ -42,50 +42,77 @@ const run = (cmd, args) => {
   if (r.status) throw new Error(`${cmd} 退出码 ${r.status}`);
 };
 
-/** 并行的浏览器数：显卡默认 2；软件渲染按核数，每个浏览器留 2 GB 内存 */
-const workerCount = (gpu) => {
+/**
+ * 一个浏览器要占多少（MB）。图形缓冲按像素涨：npm run check:scale 实测 1080p 370、4K 1000，
+ * 显存再留一倍给驱动和页面合成；内存是像素读回、PNG 编码和传输的几份拷贝。
+ */
+const need = (width, height) => {
+  const mp = (width * height) / 1e6;
+  return {vram: 2 * (160 + 102 * mp), ram: 700 + 130 * mp};
+};
+/** 并行的浏览器数：显卡默认 2，显存或内存不够就减到 1；软件渲染按核数。CONCURRENCY 可以强行指定 */
+const workerCount = (gpu, {width, height}) => {
   const want = Number(process.env.CONCURRENCY || 0);
   if (want >= 1) return Math.floor(want);
-  return gpu ? 2 : Math.max(1, Math.min(os.availableParallelism() - 1, Math.floor(os.freemem() / 2 ** 31)));
+  const {vram, ram} = need(width, height);
+  // 软件渲染没有显存，图形缓冲也放在内存里
+  const each = gpu ? ram : ram + vram / 2;
+  const [mem, card] = [memoryFree(), gpu ? vramFree() : null];
+  const gb = (mb) => `${(mb / 1024).toFixed(1)} GB`;
+  console.log(`• ${width}×${height} 每个浏览器约需 ${gpu ? `显存 ${gb(vram)}、` : ''}内存 ${gb(each)}；现在空闲 ${card ? `显存 ${gb(card)}、` : ''}内存 ${gb(mem)}`);
+  if (mem < each || (card && card < vram)) console.warn('! 余量不足一个浏览器的估算用量，可能会中途崩掉；先关掉占用显存、内存的其他程序更稳妥');
+  const most = gpu ? Math.min(2, Math.floor((card ?? Infinity) / vram)) : os.availableParallelism() - 1;
+  return Math.max(1, Math.min(most, Math.floor(mem / each)));
 };
 
 /**
  * 把帧分段交给几个独立的浏览器同时渲染。一个浏览器的 WebGL 命令只走一条线程，
  * 在里面多开页面不会更快；每段换一个新浏览器，也免得长时间渲染时 ANGLE 慢慢吃内存。
  * 画面只由帧号决定，所以怎么分段、谁先谁后都不影响结果。
+ *
+ * 中途崩掉多半是显存或内存不够，原样重试只会再崩一次：先撤掉一路，没渲完的帧退回队列，由剩下的几路接着干；
+ * 只剩一路时才原地重试，连续三次都不成再报错。已经交出来的帧都算数。
  */
 const renderPool = async ({serveUrl, comp, inputProps, be, frames, chunk, save}) => {
   const queue = [];
-  for (let i = 0; i < frames.length; i += chunk) queue.push(frames.slice(i, i + chunk));
+  for (let i = 0; i < frames.length; i += chunk) queue.push({part: frames.slice(i, i + chunk), tries: 1});
   const used = new Map();
-  const worker = async () => {
-    for (let part = queue.shift(); part; part = queue.shift()) {
+  let gpuMb = 0;
+  let alive = Math.min(workerCount(be.gpu, inputProps), queue.length);
+  if (alive) console.log(`• ${alive} 个浏览器并行，每段 ${chunk} 帧`);
+  const lane = async () => {
+    for (let job = queue.shift(); job; job = queue.shift()) {
       const saved = new Set();
-      for (let attempt = 1; ; attempt++) {
-        const left = part.filter((i) => !saved.has(i));
-        if (!left.length) break;
-        try {
-          await renderFrames({
-            serveUrl, composition: comp, inputProps, ...be.options, outputDir: null, imageFormat: 'png', muted: true, concurrency: 1, frames: left,
-            onStart: () => undefined, onFrameUpdate: () => undefined,
-            // 子采样数取页面里 Film.render() 的真实返回值
-            onBrowserLog: (l) => {
-              const m = /\[film\] (\d+) samples=(\d+)/.exec(l.text);
-              if (m) used.set(Number(m[1]), Number(m[2]));
-            },
-            onFrameBuffer: (buf, i) => {
-              save(buf, i, used);
-              saved.add(i);
-            },
-          });
-        } catch (e) {
-          if (attempt >= 3) throw e;
-          console.warn(`! 第 ${left[0]}–${left[left.length - 1]} 帧这一段中断（${String(e.message ?? e).split('\n')[0]}），换新浏览器重试 ${attempt}/2`);
-        }
+      try {
+        await renderFrames({
+          serveUrl, composition: comp, inputProps, ...be.options, outputDir: null, imageFormat: 'png', muted: true, concurrency: 1, frames: job.part,
+          onStart: () => undefined, onFrameUpdate: () => undefined,
+          // 子采样数、显存占用都取页面里的真实值
+          onBrowserLog: (l) => {
+            const m = /\[film\] (\d+) samples=(\d+).* gpu=(\d+)/.exec(l.text);
+            if (!m) return;
+            used.set(Number(m[1]), Number(m[2]));
+            gpuMb = Math.max(gpuMb, Number(m[3]));
+          },
+          onFrameBuffer: (buf, i) => {
+            save(buf, i, used);
+            saved.add(i);
+          },
+        });
+      } catch (e) {
+        const left = job.part.filter((i) => !saved.has(i));
+        if (!left.length) continue;
+        const drop = alive > 1;
+        if (!drop && job.tries >= 3) throw e;
+        queue.unshift({part: left, tries: drop ? job.tries : job.tries + 1});
+        console.warn(`! 第 ${left[0]}–${left[left.length - 1]} 帧这一段中断（${String(e.message ?? e).split('\n')[0]}），${drop ? `减到 ${alive - 1} 个浏览器继续` : `换新浏览器重试 ${job.tries}/2`}`);
+        if (drop) break;
       }
     }
+    alive--;
   };
-  await Promise.all(Array.from({length: Math.min(workerCount(be.gpu), queue.length)}, worker));
+  await Promise.all(Array.from({length: alive}, lane));
+  if (gpuMb) console.log(`• 图形缓冲：每个浏览器 ${gpuMb} MB`);
   return used;
 };
 
@@ -147,7 +174,8 @@ const sequence = async ({serveUrl, be, width, height, fps, base, max, label, fra
 const mix = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'data', 'mix.json'), 'utf8'));
 const encode = ({dir, fps, out, video}) => run(ffmpeg(), [
   '-y', '-hide_banner', '-loglevel', 'warning',
-  '-thread_queue_size', '512', '-framerate', String(fps), '-start_number', '0', '-i', path.join(dir, 'f%04d.png'),
+  // 预读队列按包计数，一包就是一整张 PNG：4K 一张 16–22 MB，队列开到几百会把整部片子堆进内存
+  '-thread_queue_size', '8', '-framerate', String(fps), '-start_number', '0', '-i', path.join(dir, 'f%04d.png'),
   '-i', path.join(ROOT, 'public', mix.music.file), '-i', path.join(ROOT, 'public', mix.rain.file),
   '-filter_complex', [
     `[1:a]afade=t=out:st=${mix.music.fadeFrom}:d=${(mix.music.fadeTo - mix.music.fadeFrom).toFixed(3)}:curve=hsin[music]`,
@@ -212,9 +240,10 @@ const final = async () => {
     return;
   }
   const out = path.join(ROOT, 'out', `hk-neon-fpv-${label}.mp4`);
+  // 码率上限卡在 H.264 High 5.1 级以内（300 Mbps），再高的话电视和手机的硬解大多不认
   const uhd = height >= 2160;
   encode({dir, fps: FPS, out, video: [
-    '-preset', 'slow', '-crf', String(process.env.CRF || 11), '-maxrate', uhd ? '320M' : '130M', '-bufsize', uhd ? '400M' : '200M',
+    '-preset', 'slow', '-crf', String(process.env.CRF || 11), '-maxrate', uhd ? '240M' : '130M', '-bufsize', uhd ? '300M' : '160M',
     '-g', '30', '-bf', '2', '-x264-params', 'aq-mode=3:deblock=-1,-1',
   ]});
   console.log(`✔ ${rel(out)}  ${(fs.statSync(out).size / 1e6).toFixed(1)} MB  总用时 ${human((Date.now() - t0) / 1000)}`);
