@@ -317,7 +317,7 @@ const buildStreet = (w: World): void => {
   for (let z = -100; z < 40; z += 21) {
     for (const s of [-1, 1]) {
       const x = s > 0 ? -2.62 : -16.38;
-      if (s > 0 && z < -30 && z > -58) continue;
+      if (s > 0 && z < -30 && z > -62) continue; // 竹棚与拉升通道
       w.chunk(`s:${s > 0 ? 'e' : 'w'}${Math.floor(z / 18)}`);
       const m: Mat = {id: MAT.METAL, c: hex(0x7a7f82), seed: z};
       w.g.cyl([x, 0.1, z], [x, 8.6, z], 0.085, 8, m, false, 0.055);
@@ -368,8 +368,8 @@ const overlaps = (w: World, a: V3, b: V3): boolean =>
  * 竹杆之间 1.3m 一格，绿色尼龙网用随机透明度做成真正的半透明纱。
  */
 const buildScaffold = (w: World, rng: Rng): void => {
-  const z0 = -36.2;
-  const z1 = -52.4;
+  const z0 = -38.5;
+  const z1 = -49.2;
   const xi = -0.42;
   const xo = -3.02;
   const H = 17;
@@ -422,8 +422,8 @@ const buildScaffold = (w: World, rng: Rng): void => {
     }
   }
   // 棚内一串工地灯泡
-  for (let i = 0; i < 7; i++) {
-    const z = z0 - 1.2 - i * 2.25;
+  for (let i = 0; i < 5; i++) {
+    const z = z0 - 0.9 - i * 2.2;
     w.chunk(`s:e${Math.floor(z / 18)}`);
     const p: V3 = [xi - 0.28, 2.62, z];
     w.g.tube([p, add(p, [0, 0.3, 0])], 0.01, 4, {id: MAT.WIRE, c: [0.03, 0.03, 0.03]}, true);
