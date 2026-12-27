@@ -139,16 +139,26 @@ const sequence = async ({serveUrl, be, width, height, fps, base, max, label, fra
   return dir;
 };
 
-/** PNG 序列 + 音乐 → MP4。原曲在 14.7 秒进入下一句人声，最后 0.45 秒收掉，免得硬切咬字 */
+/**
+ * PNG 序列 + 声音 → MP4。
+ * 音乐随低频抽空一起退场（下一句人声从 14.2 秒起头，13.95 秒前必须全部归零），雨打玻璃从茶餐厅那一刻浮出来。
+ * 时刻都在 src/data/mix.json，Remotion Studio 里听到的是同一套混音。
+ */
+const mix = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'data', 'mix.json'), 'utf8'));
 const encode = ({dir, fps, out, video}) => run(ffmpeg(), [
   '-y', '-hide_banner', '-loglevel', 'warning',
   '-thread_queue_size', '512', '-framerate', String(fps), '-start_number', '0', '-i', path.join(dir, 'f%04d.png'),
-  '-i', path.join(ROOT, 'public', 'bgm.mp3'),
-  '-map', '0:v:0', '-map', '1:a:0',
+  '-i', path.join(ROOT, 'public', mix.music.file), '-i', path.join(ROOT, 'public', mix.rain.file),
+  '-filter_complex', [
+    `[1:a]afade=t=out:st=${mix.music.fadeFrom}:d=${(mix.music.fadeTo - mix.music.fadeFrom).toFixed(3)}:curve=hsin[music]`,
+    `[2:a]adelay=${Math.round(mix.rain.from * 1000)}:all=1[rain]`,
+    '[music][rain]amix=inputs=2:duration=first:normalize=0[a]',
+  ].join(';'),
+  '-map', '0:v:0', '-map', '[a]',
   '-vf', 'scale=in_range=full:out_range=tv:out_color_matrix=bt709:flags=lanczos+accurate_rnd+full_chroma_int,format=yuv420p',
   '-c:v', 'libx264', '-profile:v', 'high', ...video,
   '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
-  '-af', 'afade=t=out:st=14.55:d=0.45', '-c:a', 'aac', '-b:a', '320k',
+  '-c:a', 'aac', '-b:a', '320k',
   '-t', String(SECONDS), '-movflags', '+faststart', out,
 ]);
 

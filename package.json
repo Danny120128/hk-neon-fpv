@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "audio": "node scripts/prepare-audio.mjs",
     "beats": "node scripts/analyze-beats.mjs",
+    "rain": "node scripts/make-rain.mjs",
     "glyphs": "node scripts/build-glyphs.mjs"
   },
   "dependencies": {

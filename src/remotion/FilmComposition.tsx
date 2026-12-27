@@ -1,5 +1,6 @@
 import {useLayoutEffect, useRef} from 'react';
-import {AbsoluteFill, Audio, cancelRender, continueRender, delayRender, interpolate, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
+import {AbsoluteFill, Audio, Sequence, cancelRender, continueRender, delayRender, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
+import mix from '../data/mix.json';
 import {Film} from '../engine/film';
 import {FPS} from '../film/timeline';
 import {glRenderer} from './Probe';
@@ -28,8 +29,12 @@ const getFilm = (p: FilmProps): Film => {
   return f;
 };
 
-/** 音乐在 14.72 秒进入下一句人声，15 秒硬切会咬字；最后 0.45 秒收掉 */
-const FADE: [number, number] = [14.55, 15];
+/** 音乐随低频抽空一起退场：下一句人声从 14.2 秒起头，在那之前早已归零（与 scripts/render.mjs 的混音一致） */
+const musicVolume = (t: number): number => {
+  const {fadeFrom, fadeTo} = mix.music;
+  const x = Math.min(1, Math.max(0, (t - fadeFrom) / (fadeTo - fadeFrom)));
+  return 0.5 + 0.5 * Math.cos(Math.PI * x);
+};
 
 /**
  * 画面与真实时间无关：useCurrentFrame() → 影片帧号 → Film.render()。
@@ -62,10 +67,10 @@ export const FilmComposition: React.FC<FilmProps> = (props) => {
   return (
     <AbsoluteFill style={{backgroundColor: '#000'}}>
       <canvas ref={ref} width={props.width} height={props.height} style={{width, height, display: 'block'}} />
-      <Audio
-        src={staticFile('bgm.mp3')}
-        volume={(f) => interpolate(f / fps, FADE, [1, 0], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'})}
-      />
+      <Audio src={staticFile(mix.music.file)} volume={(f) => musicVolume(f / fps)} />
+      <Sequence from={Math.round(mix.rain.from * fps)}>
+        <Audio src={staticFile(mix.rain.file)} />
+      </Sequence>
     </AbsoluteFill>
   );
 };
