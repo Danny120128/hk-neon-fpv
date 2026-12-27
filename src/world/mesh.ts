@@ -28,6 +28,9 @@ export const MAT = {
   SAIL: 32,
 } as const;
 
+/** 轮廓灯每段占几个数，见 Geo.bars */
+export const BAR = 14;
+
 export interface Mat {
   id: number;
   /** sRGB 0..1 */
@@ -64,6 +67,10 @@ export class Geo {
   dat: number[] = [];
   col: number[] = [];
   idx: number[] = [];
+  /** 轮廓灯的灯管三角形：只进镜像通道。主画面里灯管比一个像素还细，由 glsl/edge.ts 按它在曝光里扫过的面积来画 */
+  idxM: number[] = [];
+  /** 轮廓灯逐段参数，每段 BAR 个数：起点 半径｜终点 种子｜颜色 亮度｜模式 是否保底一像素宽 */
+  bars: number[] = [];
   min: V3 = [1e9, 1e9, 1e9];
   max: V3 = [-1e9, -1e9, -1e9];
 
@@ -121,8 +128,11 @@ export class Geo {
     const n = pts.length;
     let prev: V3 = [0, 1, 0];
     const base = this.pos.length / 3;
+    const light = m.id === MAT.EDGE;
+    const tri = light ? this.idxM : this.idx;
     let along = 0;
     for (let i = 0; i < n; i++) {
+      if (light && i) this.bars.push(...pts[i - 1], r, ...pts[i], m.seed ?? 0, ...(m.c ?? [0.5, 0.5, 0.5]), m.p0 ?? 0, m.p1 ?? 0, m.cx === undefined ? 0 : 1);
       const t = norm(sub(pts[Math.min(n - 1, i + 1)], pts[Math.max(0, i - 1)]));
       let side = cross(t, prev);
       if (len(side) < 0.1) side = cross(t, [1, 0, 0]);
@@ -142,9 +152,16 @@ export class Geo {
         const a = base + i * (seg + 1) + k;
         const b = a + seg + 1;
         // (side, up, t) 是左手系，k 增大时绕轴顺时针转，三角形要反着写外壁才朝外
-        this.idx.push(a, b + 1, a + 1, a, b, b + 1);
+        tri.push(a, b + 1, a + 1, a, b, b + 1);
       }
     }
+  }
+
+  /** 远看只有一两个像素的小灯（中心、三边尺寸）：当成一小截轮廓灯，按曝光里扫过的面积来画，甩镜头时不会断成一串点 */
+  bulb(p: V3, [sx, sy, sz]: V3, c: V3, p0: number, mode = 0): void {
+    const m = Math.max(sx, sy, sz);
+    const d: V3 = m === sy ? [0, m / 2, 0] : m === sz ? [0, 0, m / 2] : [m / 2, 0, 0];
+    this.tube([sub(p, d), add(p, d)], Math.sqrt((sx * sy * sz) / m) / 2, 4, {id: MAT.EDGE, c, seed: 0, p0, p1: mode});
   }
 
   /** 圆柱 / 锥台（可带端盖）。inner：只画朝里的内壁，用于灯罩、烟囱口 */

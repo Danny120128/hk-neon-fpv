@@ -32,7 +32,7 @@ const alleyGround = (rngSeed: number, side: number) => (b: Building, rng: Rng, w
       w.g.box(b.f, cu - 0.4, 1.05, 0.04, 0.95, 2.1, 0.08, {id: MAT.SHUTTER, c: hex(0x52605c), seed: rng.f() * 90, p0: 0}, SKIP.W0);
       w.g.box(b.f, cu + 0.65, 1.55, 0.12, 0.42, 0.6, 0.22, {id: MAT.METAL, c: hex(0x8b8f8a), seed: rng.f() * 90}, SKIP.W0);
       const p = (a: number, c: number): V3 => local(b.f, cu + 1.05 + a * 0.24, 1.6 + c * 0.34, 0.03);
-      w.g.quad(p(-1, -1), p(1, -1), p(1, 1), p(-1, 1), {id: MAT.POSTER, c: hex(0xc8bfa8), seed: rng.f() * 90}, [0, 0, 1, 1], b.f.w);
+      w.g.quad(p(-1, -1), p(1, -1), p(1, 1), p(-1, 1), {id: MAT.POSTER, c: hex(0xc8bfa8), seed: rng.f() * 90, p1: 0.48}, [0, 0, 1, 1], b.f.w);
     }
     if (rng.chance(0.34)) tubeLamp(w, b.f, cu, b.gh - 0.75, rng.pick([hex(0xe8fff0), hex(0xfff0d8)]), 1.5);
     u += ww + 0.12;

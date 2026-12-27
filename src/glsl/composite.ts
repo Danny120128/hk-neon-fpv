@@ -16,6 +16,22 @@ void main() {
   gl_Position = vec4(position.xy, 1.0, 1.0);
 }`;
 
+/** 贴山薄雾：一层挂在山腰以上的云带，从海上看盖住山脊的一部分，山谷里最浓。q 是视线穿过雾面（z = 196）的位置，返回不透明度 */
+export const PEAK_MIST = /* glsl */ `
+${RIDGE_GLSL}
+float peakMist(vec2 q, out float f) {
+  float y = q.y / ridgeAt(q.x);
+  vec2 w = vec2(vnoise(q * 0.012 + 5.0), vnoise(q * 0.012 + 31.0)) - 0.5;
+  f = fbm2(vec2(q.x * 0.0062 - uTime * 0.035, q.y * 0.021) + w * 1.3);
+  // 越高越稀：浓度阈值随高度抬升，雾的上缘自己散成一缕一缕，不会切出一条圆滑的边
+  float th = mix(0.30, 0.92, smoothstep(0.62, 1.32, y + 0.35 * (vnoise(q * 0.021 + 77.0) - 0.5)));
+  float a = smoothstep(th, th + 0.30, f) * smoothstep(0.34, 0.60, y) * 0.78;
+  a = max(a, 0.70 * exp(-max(q.y - 40.0, 0.0) / 70.0) * (0.55 + 0.8 * f));
+  // 凌霄阁前面让开，轮廓灯不被雾吃掉
+  return sat(a * (1.0 - 0.85 * exp(-pow((q.x + 60.0) / 52.0, 2.0)) * smoothstep(0.80, 0.95, y)));
+}
+`;
+
 /** 镜像通道里的天空（先画，作为所有未命中光线的背景） */
 export const MIRROR_SKY_FRAG = /* glsl */ `
 ${COMMON}
@@ -71,7 +87,7 @@ in vec2 vUv;
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oS;
 
-${RIDGE_GLSL}
+${PEAK_MIST}
 vec3 rayAt(vec2 uv) {
   vec4 p = uInvVP * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
   return normalize(p.xyz / p.w - uEye);
@@ -260,14 +276,23 @@ void main() {
   vec2 uv = slice(vUv, jit - 0.5, vel);
   vec4 c = textureLod(tC, uv, 0.0);
   vec4 g = textureLod(tG, uv, 0.0);
-  // 同一表面上再补三个时刻，霓虹面板的拖影更细腻
-  if (length(vel * uRes) > 1.0) {
+  // 这个像素在时间片里扫过的那一小段路，逐像素都取到：只取三四处的话，一两个像素宽的窗框、灯线会时有时无，拖影里织出一层布纹
+  float path = length(vel * uRes);
+  if (path > 1.0) {
+    int taps = int(min(ceil(path), 16.0 * max(uPxScale, 0.5)));
     float n = 1.0;
-    for (int k = 1; k < 4; k++) {
-      vec2 q = snap(vUv - vel * (fract(jit + float(k) * 0.25) - 0.5));
-      if (abs(textureLod(tG, q, 0.0).z - g.z) < g.z * 0.05) {
+    // 从命中的那一刻往两头走，深度逐步接得上才算同一表面：掠射的墙面一路缓缓变深，楼与天空之间才是断口
+    for (int e = -1; e < 2; e += 2) {
+      float z = g.z;
+      for (int k = 1; k < taps; k++) {
+        float s = jit + float(e * k) / float(taps);
+        if (s < 0.0 || s >= 1.0) break;
+        vec2 q = snap(vUv - vel * (s - 0.5));
+        float zq = textureLod(tG, q, 0.0).z;
+        if (abs(zq - z) > z * 0.05) continue;
         c += textureLod(tC, q, 0.0);
         n += 1.0;
+        z = zq;
       }
     }
     c /= n;
@@ -394,22 +419,14 @@ void main() {
     }
   }
 
-  // 贴山薄雾：一层挂在山腰以上的云带，从海上看盖住山脊的一部分，山谷里最浓
+  // 贴山薄雾
   if (uEye.z < -372.0 && dir.z > 0.08) {
     float tp = (196.0 - uEye.z) / dir.z;
     if (dist > tp) {
       vec2 q = (uEye + dir * tp).xy;
-      float y = q.y / ridgeAt(q.x);
-      vec2 w = vec2(vnoise(q * 0.012 + 5.0), vnoise(q * 0.012 + 31.0)) - 0.5;
-      float f = fbm2(vec2(q.x * 0.0062 - uTime * 0.035, q.y * 0.021) + w * 1.3);
-      // 越高越稀：浓度阈值随高度抬升，雾的上缘自己散成一缕一缕，不会切出一条圆滑的边
-      float th = mix(0.30, 0.92, smoothstep(0.62, 1.32, y + 0.35 * (vnoise(q * 0.021 + 77.0) - 0.5)));
-      float a = smoothstep(th, th + 0.30, f) * smoothstep(0.34, 0.60, y) * 0.78;
-      a = max(a, 0.70 * exp(-max(q.y - 40.0, 0.0) / 70.0) * (0.55 + 0.8 * f));
-      // 凌霄阁前面让开，轮廓灯不被雾吃掉
-      a *= 1.0 - 0.85 * exp(-pow((q.x + 60.0) / 52.0, 2.0)) * smoothstep(0.80, 0.95, y);
+      float f, a = peakMist(q, f);
       vec3 mc = mix(vec3(0.066, 0.044, 0.070), vec3(0.026, 0.034, 0.076), sat(q.y / 200.0)) * (0.75 + 0.5 * f) * (1.0 + 0.45 * uSky.z);
-      hdr = mix(hdr, mc, sat(a));
+      hdr = mix(hdr, mc, a);
     }
   }
 

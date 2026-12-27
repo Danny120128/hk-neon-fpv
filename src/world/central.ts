@@ -184,7 +184,7 @@ const curtainTower = (w: World, x: number, z: number): void => {
     q.forEach((p, i) => { const n = q[(i + 1) % q.length]; line(w.g, [p[0], y, p[1]], [n[0], y, n[1]], r, trim); });
   }
   w.g.cyl([x, H + 13, z], [x, H + 40, z], 0.32, 6, {id: MAT.METAL, c: hex(0x9aa4ac), seed: 6}, true, 0.08);
-  w.g.box(WORLD, x, H + 40.3, z, 0.5, 0.5, 0.5, {id: MAT.LAMP, c: hex(0xff2a1a), p0: 9});
+  w.g.bulb([x, H + 40.3, z], [0.5, 0.5, 0.5], hex(0xff2a1a), 8);
   w.collide([x - 15, 0, z - 15], [x + 15, H, z + 15], 'tower');
 };
 
@@ -405,7 +405,6 @@ const ledSign = (w: World, text: string, c: V3, n: V3, ww: number, hh: number, c
 const streetLamps = (w: World): void => {
   w.chunk('c:lamps');
   const steel: Mat = {id: MAT.TOWER, c: hex(0x6d757c), seed: 8, p0: TOWER.PLAIN, p1: 6};
-  const glow = edge([1, 0.76, 0.50], 7.5, 5);
   const built = w.colliders.filter((c) => c.tag === 'tower' && c.min[1] < 4);
   for (const r of ROADS) {
     const hw = roadHalf(r);
@@ -418,7 +417,7 @@ const streetLamps = (w: World): void => {
         w.g.cyl([x, 0, z], [x, 5.3, z], 0.05, 5, steel);
         const [ux, uz] = r.axis === 0 ? [-side, 0] : [0, -side];
         w.g.box(WORLD, x + ux * 0.7, 5.34, z + uz * 0.7, ux ? 1.5 : 0.07, 0.06, uz ? 1.5 : 0.07, steel);
-        w.g.box(WORLD, x + ux * 1.35, 5.27, z + uz * 1.35, ux ? 0.42 : 0.17, 0.07, uz ? 0.42 : 0.17, glow);
+        w.g.bulb([x + ux * 1.35, 5.27, z + uz * 1.35], [ux ? 0.42 : 0.17, 0.07, uz ? 0.42 : 0.17], [1, 0.76, 0.50], 7.5, 5);
       }
     }
   }
@@ -463,12 +462,12 @@ export const starFerry = (w: World, key: string): void => {
     w.g.box(WORLD, 0, 7.05, s * 7.2, 2.6, 1.75, 2.4, white);
     w.g.box(WORLD, 0, 7.35, s * 7.2, 2.66, 0.75, 2.46, {id: MAT.GLASS, c: hex(0x1a2226), seed: 3});
     w.g.cyl([0, 7.9, s * 5.4], [0, 11.2, s * 5.4], 0.06, 6, {id: MAT.METAL, c: hex(0xb9bec2), seed: 1});
-    w.g.box(WORLD, 0, 11.2, s * 5.4, 0.2, 0.2, 0.2, {id: MAT.LAMP, c: hex(0xfff4e0), p0: 14});
+    w.g.bulb([0, 11.2, s * 5.4], [0.2, 0.2, 0.2], hex(0xfff4e0), 14);
   }
   w.g.cyl([0, 6.2, 0], [0, 9.4, 0], 0.95, 14, {id: MAT.PAINT, c: hex(0x1a1c1e), seed: 1}, true);
   w.g.cyl([0, 7.4, 0], [0, 8.5, 0], 0.98, 14, white);
   for (const s of [-1, 1]) {
-    for (let z = -10; z <= 10; z += 2.2) w.g.box(WORLD, s * 3.55, 3.86, z, 0.14, 0.1, 0.5, {id: MAT.LAMP, c: hex(0xffe2ae), p0: 8});
+    for (let z = -10; z <= 10; z += 2.2) w.g.bulb([s * 3.55, 3.86, z], [0.14, 0.1, 0.5], hex(0xffe2ae), 7);
     line(w.g, [s * 3.9, 6.3, -11], [s * 3.9, 6.3, 11], 0.05, edge([1, 0.72, 0.36], 6, 0));
   }
 };
@@ -650,7 +649,7 @@ export const buildCentral = (w: World): void => {
   for (let x = -420; x <= 420; x += 14) {
     if (Math.abs(x - 4) < 9) continue;
     w.g.cyl([x, 2, SHORE + 1.8], [x, 6.6, SHORE + 1.8], 0.07, 5, {id: MAT.METAL, c: hex(0x8a9298), seed: x});
-    w.g.box(WORLD, x, 6.7, SHORE + 1.8, 0.34, 0.26, 0.34, {id: MAT.LAMP, c: hex(0xffd096), p0: 10});
+    w.g.bulb([x, 6.7, SHORE + 1.8], [0.34, 0.26, 0.34], hex(0xffd096), 9);
   }
   // 渡轮码头：玻璃候船厅、深绿坡檐、二层瞭望；天星码头那座另有一支钟楼
   for (const [x, sx] of [[-64, 22], [34, 20], [62, 20]] as [number, number][]) {
@@ -721,7 +720,7 @@ export const cruise = (w: World, key: string): void => {
     for (let i = 0; i <= 26; i++) {
       const u = i / 26;
       const y = mix(a[1], b[1], u) - 2.4 * 4 * u * (1 - u);
-      w.g.box(WORLD, 0, y, mix(a[2], b[2], u), 0.42, 0.42, 0.42, {id: MAT.LAMP, c: hex(i % 3 === 0 ? 0xffd38a : i % 3 === 1 ? 0xff5a7a : 0x7ad8ff), p0: 13});
+      w.g.bulb([0, y, mix(a[2], b[2], u)], [0.42, 0.42, 0.42], hex(i % 3 === 0 ? 0xffd38a : i % 3 === 1 ? 0xff5a7a : 0x7ad8ff), 11);
     }
   }
 };

@@ -1,4 +1,5 @@
 import {COMMON, VOLUME, WAVE} from './common';
+import {PRINT} from './print';
 import {EDGE_FRAG, SAIL_FRAG, TOWER_FRAG} from './tower';
 
 export const SOLID_VERT = /* glsl */ `
@@ -114,8 +115,66 @@ vec3 roomHit(vec2 q, vec3 d, vec3 half3, out int face) {
 }
 `;
 
+const CANYON = /* glsl */ `
+/** 街谷反射：反射光线落到两侧楼面，取该处光场的颜色，再切成一块块招牌形状的亮斑 */
+vec3 canyon(vec3 P, vec3 R) {
+  float xw = R.x > 0.0 ? -1.4 : -17.6;
+  float t = clamp((xw - P.x) / (abs(R.x) > 1e-3 ? R.x : 1e-3), 0.4, 70.0);
+  vec3 Q = P + R * t;
+  vec3 f = fluence(Q) * exp(-max(Q.y - 20.0, 0.0) * 0.2);
+  vec2 g = vec2(Q.z / 1.7 + h1(floor(Q.y / 3.3) + 2.0) * 3.0, Q.y / 3.3);
+  vec2 q = abs(fract(g) - 0.5);
+  vec3 h = h32(floor(g) + (R.x > 0.0 ? 5.0 : 61.0));
+  float blur = min(0.09 + 0.004 * t, 0.3);
+  float box = smoothstep(0.36 + blur, 0.36 - blur, q.x) * smoothstep(0.40 + blur, 0.40 - blur, q.y);
+  vec3 c = f * (0.10 + step(0.38, h.x) * 1.7 * box * (0.4 + h.y));
+  return max(mix(vec3(lum(c)), c, 1.7), 0.0);
+}
+/** 车身、车窗不是镜面平板：沿竖向微微起伏，倒影才会拖成流光 */
+vec3 panelN(vec3 N, float k) {
+  return normalize(N + (vec3(0.0, vnoise(vLp.zy * vec2(1.7, 6.0)), vnoise(vLp.zy * vec2(2.3, 5.0) + 9.0)) - vec3(0.0, 0.5, 0.5)) * k);
+}
+`;
+
+const HOME = /* glsl */ `
+/** 亮着灯的一间屋：吸顶灯、后墙家具剪影、半拉的窗帘。p 窗面坐标（米，窗心为原点），u 归一化到 0–1 */
+vec3 homeRoom(vec2 p, vec2 u, vec3 d, float seed, vec3 lamp) {
+  int face;
+  vec3 h = vec3(1.7, 1.35, 1.5);
+  vec3 q = roomHit(p, d, h, face);
+  vec3 lampP = vec3((h1(seed) - 0.5) * 1.6, 1.2, 1.5);
+  vec3 dl = q - lampP;
+  float fall = 1.0 / (0.55 + dot(dl, dl) * 0.42);
+  vec3 wall = mix(vec3(0.85, 0.8, 0.7), vec3(0.55, 0.72, 0.66), step(0.6, h1(seed + 2.0)));
+  float occ = 1.0;
+  if (face == 2) {
+    // 后墙家具剪影
+    vec2 g = q.xy;
+    float cab = step(abs(g.x - (h1(seed + 4.0) - 0.5) * 2.0), 0.55) * step(g.y, -0.1 + h1(seed + 5.0) * 0.9);
+    occ = 1.0 - 0.7 * cab;
+  }
+  vec3 room = lamp * wall * fall * occ * 1.5;
+  // 吸顶灯本体
+  if (face == 1 && q.y > 0.0) room += lamp * 4.5 * smoothstep(0.34, 0.26, length((q - lampP).xz * vec2(0.6, 1.0)));
+  // 窗帘：半透明、有褶
+  float side = h1(seed + 7.0);
+  float cw = mix(0.12, 0.92, h1(seed + 8.0));
+  float cx = side < 0.5 ? u.x : 1.0 - u.x;
+  float fold = 0.72 + 0.28 * sin(cx * 58.0 + sin(u.y * 3.0) * 1.5);
+  vec3 cur = mix(vec3(0.9, 0.55, 0.35), vec3(0.5, 0.75, 0.8), h1(seed + 9.0)) * lamp * fold * 0.62;
+  return mix(room, cur, smoothstep(cw + 0.015, cw - 0.015, cx) * step(0.28, h1(seed + 10.0)));
+}
+/** 铝窗框（外框 + 中梃 + 上亮子）的有向距离，正值在框料上。sz 窗的宽高 */
+float windowFrame(vec2 p, vec2 sz) {
+  float fr = max(abs(p.x) - sz.x * 0.5 + 0.07, abs(p.y) - sz.y * 0.5 + 0.07);
+  fr = max(fr, 0.032 - abs(p.x));
+  return max(fr, 0.026 - abs(p.y - sz.y * 0.22));
+}
+`;
+
 // ───────────────────────── 0：结构类 ─────────────────────────
 const STRUCT = /* glsl */ `
+${HOME}uniform float uPix;
 void main() {
   int id = int(vDat.x + 0.5);
   vec3 N = normalize(vN);
@@ -154,14 +213,30 @@ void main() {
       alb = mix(alb, vec3(0.11, 0.1, 0.095), peel * 0.65);
     }
     if (vDat.z > 2.5) {
-      // 远处填充楼：直接画一层亮窗
-      vec2 g = vUv / vec2(2.6, 3.0);
-      vec2 c = fract(g) - 0.5;
-      float in1 = step(abs(c.x), 0.3) * step(abs(c.y), 0.26) * step(abs(N.y), 0.5);
-      vec3 r = h32(floor(g) + seed * 13.0);
-      float on = step(0.55, r.x) * in1;
-      vec3 lc = mix(vec3(1.0, 0.62, 0.28), vec3(0.75, 0.95, 1.0), step(0.55, r.y));
-      vec3 cc = shade(vP, N, V, alb * mix(1.0, 0.25, in1), 0.5, 0.04, 0.2) + lc * on * (0.35 + 0.8 * r.z);
+      // 街区背后的唐楼：镜头拉升时从旁边掠过，窗要经得起近看 —— 窗框、窗帘、吸顶灯、冷气机、排水管
+      vec2 cell = vec2(2.6, 3.0), sz = vec2(1.56), g = vUv / cell, gi = floor(g);
+      vec2 p = (fract(g) - 0.5) * cell, u = p / sz + 0.5, q = abs(p) - sz * 0.5;
+      float px = dist * uPix / max(dot(N, V), 0.2), wallSide = step(abs(N.y), 0.5);
+      float in1 = smoothstep(px, -px, max(q.x, q.y)) * wallSide;
+      vec3 r = h32(gi + seed * 13.0);
+      float on = step(0.55, r.x) * wallSide, sd = r.x * 91.0 + r.y * 37.0;
+      vec3 lc = mix(vec3(1.0, 0.62, 0.28), vec3(0.75, 0.95, 1.0), step(0.55, r.y)) * (0.35 + 0.8 * r.z);
+      // 冷气机：窗台下一只浅色箱体，正面是百叶，顶上接住窗里漏出来的光
+      vec2 ac = p - vec2((r.z - 0.5) * 0.7, -1.06);
+      float unit = smoothstep(px, -px, max(abs(ac.x) - 0.36, abs(ac.y) - 0.21)) * step(0.42, r.y * 0.6 + r.z * 0.4) * wallSide;
+      float louvre = mix(1.0, 0.45 + 0.55 * step(0.45, fract(ac.y / 0.055)), 1.0 - smoothstep(0.012, 0.04, px));
+      float pipe = smoothstep(0.045 + px, 0.045 - px, abs(p.x + 1.18)) * step(0.6, h2(vec2(gi.x, seed))) * min(1.0, 0.09 / px) * wallSide;
+      vec3 body = mix(mix(alb, vec3(0.30, 0.31, 0.30) * louvre, unit), vec3(0.16, 0.15, 0.14), pipe * (1.0 - unit));
+      vec3 cc = shade(vP, N, V, body, 0.5, 0.04, 0.2);
+      // 城市上空散下来的微光让墙面有体积；亮窗把四周的墙和窗台染上一圈
+      cc += body * vec3(0.050, 0.044, 0.070) * (0.55 + 0.45 * dot(N, vec3(0.62, 0.36, -0.70)));
+      cc += body * lc * on * 0.55 * exp(-max(length(max(q, 0.0)), 0.0) * 3.4) * (1.0 + 1.2 * unit * smoothstep(-0.05, 0.21, ac.y));
+      if (in1 > 0.0) {
+        vec3 glass = envSpec(vP, reflect(-V, N), 0.12) * (0.10 + 0.95 * pow(1.0 - max(dot(N, V), 0.0), 5.0)) + vec3(0.004, 0.006, 0.008);
+        if (on > 0.5) glass = glass * 0.5 + homeRoom(p, u, tangentView(N, V), sd, lc * 1.25);
+        float fr = smoothstep(-0.7 * px, 0.7 * px, windowFrame(p, sz));
+        cc = mix(cc, mix(glass, shade(vP, N, V, vec3(0.16), 0.4, 0.06, 0.4) + lc * on * 0.05, fr), in1);
+      }
       emit(cc, N, mix(0.72, 0.3, in1));
       return;
     }
@@ -224,17 +299,14 @@ void main() {
 
 // ───────────────────────── 1：住宅窗 ─────────────────────────
 const WINDOW = /* glsl */ `
-void main() {
+${HOME}void main() {
   vec3 N = normalize(vN);
   vec3 V = normalize(uEye - vP);
   float seed = vDat.y, lit = vDat.z, asp = vDat.w;
   vec2 u = vUv;
   vec2 sz = vec2(1.3 * asp, 1.3);
   vec2 p = (u - 0.5) * sz;
-  // 铝窗框：外框 + 中梃 + 上亮子
-  float fr = max(abs(p.x) - sz.x * 0.5 + 0.07, abs(p.y) - sz.y * 0.5 + 0.07);
-  fr = max(fr, 0.032 - abs(p.x));
-  fr = max(fr, 0.026 - abs(p.y - sz.y * 0.22));
+  float fr = windowFrame(p, sz);
   float dist = distance(vP, uEye);
   float aa = max(dist * 0.0011, 0.004);
   float frame = smoothstep(-aa, aa, fr);
@@ -244,31 +316,7 @@ void main() {
   vec3 col;
   float tone;
   if (lit > 0.01) {
-    int face;
-    vec3 d = tangentView(N, V);
-    vec3 h = vec3(1.7, 1.35, 1.5);
-    vec3 q = roomHit(p, d, h, face);
-    vec3 lampP = vec3((h1(seed) - 0.5) * 1.6, 1.2, 1.5);
-    vec3 dl = q - lampP;
-    float fall = 1.0 / (0.55 + dot(dl, dl) * 0.42);
-    vec3 wall = mix(vec3(0.85, 0.8, 0.7), vec3(0.55, 0.72, 0.66), step(0.6, h1(seed + 2.0)));
-    float occ = 1.0;
-    if (face == 2) {
-      // 后墙家具剪影
-      vec2 g = q.xy;
-      float cab = step(abs(g.x - (h1(seed + 4.0) - 0.5) * 2.0), 0.55) * step(g.y, -0.1 + h1(seed + 5.0) * 0.9);
-      occ = 1.0 - 0.7 * cab;
-    }
-    vec3 room = vCol * wall * fall * occ * 1.5;
-    // 吸顶灯本体
-    if (face == 1 && q.y > 0.0) room += vCol * 4.5 * smoothstep(0.34, 0.26, length((q - lampP).xz * vec2(0.6, 1.0)));
-    // 窗帘：半透明、有褶
-    float side = h1(seed + 7.0);
-    float cw = mix(0.12, 0.92, h1(seed + 8.0));
-    float cx = side < 0.5 ? u.x : 1.0 - u.x;
-    float fold = 0.72 + 0.28 * sin(cx * 58.0 + sin(u.y * 3.0) * 1.5);
-    vec3 cur = mix(vec3(0.9, 0.55, 0.35), vec3(0.5, 0.75, 0.8), h1(seed + 9.0)) * vCol * fold * 0.62;
-    room = mix(room, cur, smoothstep(cw + 0.015, cw - 0.015, cx) * step(0.28, h1(seed + 10.0)));
+    vec3 room = homeRoom(p, u, tangentView(N, V), seed, vCol);
     col = room * lit * 0.95 + refl * 0.5;
     tone = 0.72;
   } else {
@@ -283,7 +331,8 @@ void main() {
 
 // ───────────────────────── 2：店铺与车厢内景 ─────────────────────────
 const INTERIOR = /* glsl */ `
-/** 货品的包装色：旧港铺那种红/金/米白/墨绿/藏青，刻意压住饱和度 */
+${PRINT}
+${CANYON}/** 货品的包装色：旧港铺那种红/金/米白/墨绿/藏青，刻意压住饱和度 */
 vec3 pack(float k) {
   return k < 0.26 ? vec3(0.62, 0.56, 0.45) : k < 0.44 ? vec3(0.42, 0.045, 0.03) : k < 0.58 ? vec3(0.52, 0.30, 0.06)
        : k < 0.70 ? vec3(0.055, 0.17, 0.10) : k < 0.80 ? vec3(0.04, 0.08, 0.22) : k < 0.92 ? vec3(0.70, 0.70, 0.66) : vec3(0.05, 0.26, 0.30);
@@ -326,6 +375,7 @@ void main() {
   vec3 R = reflect(-V, N);
   float F = 0.045 + 0.95 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
   vec3 refl = envSpec(vP, R, 0.1) * F;
+  float dist = distance(vP, uEye);
   vec3 col;
   float tone;
   int face;
@@ -362,13 +412,18 @@ void main() {
         vec2 tt = abs(fract(s / vec2(0.15, 0.10)) - 0.5);
         c = mix(vec3(0.40, 0.47, 0.42), vec3(0.16), smoothstep(0.42, 0.48, max(tt.x, tt.y)));
         c = mix(c, vec3(0.05, 0.20, 0.13), step(s.y, 1.05));
-        vec2 m = vec2(s.x / 0.30, (s.y - 1.42) / 0.92);
+        vec2 m = vec2((face == 0 && q.x > 0.0 ? 46.0 - s.x : s.x) / 0.30, (s.y - 1.42) / 0.92);
         vec2 mf = vec2(fract(m.x), m.y);
         float card = step(0.10, mf.x) * step(mf.x, 0.90) * step(0.0, mf.y) * step(mf.y, 1.0);
-        float ink = step(0.45, h2(vec2(floor(m.x) * 9.0 + floor(mf.x * 5.0), floor(mf.y * 13.0)) + seed * 7.0)) * step(0.22, mf.x) * step(mf.x, 0.78) * step(0.06, mf.y) * step(mf.y, 0.94);
-        vec3 paper = h1(floor(m.x) + seed) < 0.55 ? vec3(0.62, 0.05, 0.035) : vec3(0.72, 0.66, 0.50);
-        vec3 inkC = paper.g < 0.2 ? vec3(0.78, 0.60, 0.18) : vec3(0.45, 0.03, 0.02);
-        c = mix(c, mix(paper, inkC, ink), card);
+        // 每张竖写一个菜名，相邻两张不重样；右手边的墙要反着量，字才是正的
+        int mi = int(mod(floor(m.x) * 5.0 + floor(seed * 3.0) + float(face) * 7.0, float(MENUS)));
+        int mn = MENU_N[mi];
+        float gap = min(0.27, 0.86 / float(mn));
+        float ink = inkColumn(mi * 4, mn, vec2((mf.x - 0.5) * 0.30, (mf.y - 0.5) * 0.92 - gap * float(mn) * 0.5), min(0.205, gap * 0.98), gap, (dist + q.z) * uPix * 0.75);
+        float hue = h1(floor(m.x) + seed);
+        vec3 paper = hue < 0.55 ? vec3(0.62, 0.05, 0.035) : hue < 0.82 ? vec3(0.72, 0.66, 0.50) : vec3(0.74, 0.50, 0.12);
+        vec3 inkC = paper.g < 0.2 ? vec3(0.86, 0.66, 0.22) : vec3(0.42, 0.025, 0.018);
+        c = mix(c, mix(paper * (0.86 + 0.14 * vnoise(s * 9.0)), inkC, ink), card);
         float seat = step(s.y, 1.02) * step(0.06, fract(s.x / 1.25));
         c = mix(c, vec3(0.20, 0.03, 0.02) * (0.6 + 0.5 * sin(fract(s.x / 1.25) * PI)), seat);
       } else c = shelf(s, seed, step(1.5, kind));
@@ -384,15 +439,26 @@ void main() {
       c = g;
     }
     if (kind > 3.5) {
-      // 玻璃橱窗里挂着的烧味 + 保温灯
+      // 玻璃橱窗里挂着的烧味：烧鹅（细颈鼓腹）和叉烧（几条窄肉）相间，不锈钢横杆，保温灯在后面透出暖光
       vec2 w = p + d.xy / max(d.z, 0.16) * 0.22;
-      float gx = fract(w.x / 0.27) - 0.5, gi = floor(w.x / 0.27);
-      float top = h.y - 0.72;
-      float len = 0.52 + 0.2 * h1(gi + seed);
-      float dk = length(vec2(gx * 0.27, max(abs(w.y - (top - len * 0.5)) - len * 0.30, 0.0))) - 0.075 * (0.8 + 0.3 * vnoise(vec2(w.y * 14.0, gi)));
-      vec3 roast = mix(vec3(0.34, 0.075, 0.012), vec3(0.55, 0.20, 0.04), smoothstep(-0.05, 0.05, gx)) * (0.7 + 0.8 * vnoise(w * 34.0));
-      c = mix(c, roast * 2.1, smoothstep(0.012, -0.012, dk) * step(abs(w.x), h.x));
-      c += vec3(1.0, 0.36, 0.08) * 0.65 * exp(-pow((w.y - top - 0.1) / 0.28, 2.0));
+      float gi = floor(w.x / 0.23), gx = w.x - (gi + 0.5) * 0.23, y = h.y - 0.70 - w.y;
+      float r1 = h1(gi * 1.7 + seed), r2 = h1(gi * 2.9 + seed + 4.0), L = 0.30 + 0.10 * r2, fw = dist * uPix + 0.002;
+      c += vec3(1.0, 0.36, 0.08) * 0.42 * exp(-pow((y - 0.16) / 0.30, 2.0));
+      c = mix(c, vec3(0.62) * warm, smoothstep(0.010 + fw, 0.010 - fw, abs(y)));
+      float dk, side;
+      if (r1 < 0.58) {
+        float t = (y - 0.15) / L, R = 0.074 * sqrt(sat(t * (1.0 - t) * 4.0)) * (0.72 + 0.42 * t);
+        dk = min(abs(gx) - R + 0.03 * (1.0 - step(0.0, t) * step(t, 1.0)), length(vec2(gx - 0.012 * sin(y * 24.0), max(abs(y - 0.10) - 0.09, 0.0))) - 0.017);
+        side = gx / 0.074;
+      } else {
+        float si = clamp(floor(gx / 0.052 + 0.5), -1.0, 1.0), sx = gx - si * 0.052, Ls = L * (0.80 + 0.35 * h1(gi * 3.1 + si + seed));
+        dk = length(vec2(sx, max(abs(y - 0.05 - Ls * 0.5) - Ls * 0.5 + 0.02, 0.0))) - 0.019 - 0.004 * sin(y * 52.0 + si * 2.0);
+        side = sx / 0.019;
+      }
+      vec3 roast = (r1 < 0.58 ? mix(vec3(0.16, 0.030, 0.006), vec3(0.50, 0.150, 0.022), smoothstep(0.9, -0.5, side)) : mix(vec3(0.12, 0.012, 0.006), vec3(0.42, 0.040, 0.018), smoothstep(1.0, -0.4, side)));
+      roast *= 0.75 + 0.5 * vnoise(w * vec2(40.0, 22.0));
+      roast += vec3(0.75, 0.42, 0.18) * exp(-pow((side + 0.42) / 0.16, 2.0)) * (0.35 + 0.65 * vnoise(vec2(w.y * 26.0, gi)));
+      c = mix(c, roast * 1.25, smoothstep(fw, -fw, dk) * step(abs(w.x), h.x) * step(0.0, y));
     }
     for (int i = 0; i < 2; i++) {
       float hh = h1(seed + 1.0 + float(i) * 3.0);
@@ -406,8 +472,9 @@ void main() {
     // 贴在玻璃上的告示
     vec2 nt = vec2((vUv.x - 0.12 - 0.62 * h1(seed + 11.0)) * asp / 0.15, (vUv.y - 0.40) / 0.20);
     if (abs(nt.x) < 0.5 && abs(nt.y) < 0.5 && h1(seed + 12.0) < 0.6) {
-      float ln = step(0.45, h2(floor(vec2(nt.x * 5.0, nt.y * 9.0)) + seed * 3.0)) * step(max(abs(nt.x), abs(nt.y)), 0.42);
-      c = mix(vec3(0.50, 0.44, 0.30), vec3(0.42, 0.02, 0.02), ln) * warm * 0.75;
+      int bi = h1(seed + 13.0) < 0.34 ? 2 : h1(seed + 13.0) < 0.67 ? 3 : 4;
+      float ln = billInk(bi, (nt + 0.5) * vec2(0.42, 0.56), vec2(0.42, 0.56), dist * uPix * 0.75);
+      c = mix(vec3(0.50, 0.44, 0.30) * (0.88 + 0.12 * vnoise(nt * 7.0 + seed)), vec3(0.42, 0.02, 0.02), ln) * warm * 0.75;
     }
     col = c * vDat.z + refl;
     col *= mix(0.55, 1.0, smoothstep(0.0, 0.10, vUv.y));
@@ -428,7 +495,10 @@ void main() {
     if (face == 1 && q.y > 0.0) c = vCol * (0.7 + 5.0 * smoothstep(0.09, 0.05, abs(abs(q.z - 1.2) - 0.55)));
     else if (face == 2) {
       float wx = fract(q.x / pane);
-      c = mix(vCol * 0.5, vec3(0.015, 0.02, 0.03), step(0.05, wx) * step(wx, 0.95) * step(-0.45, q.y) * step(q.y, 0.5));
+      // 对面车窗外也是街：窗玻璃上透进一点霓虹；窗下的内墙在座椅阴影里
+      vec3 out2 = vec3(0.012, 0.016, 0.026) + fluence(vP - N * 3.2) * 0.05;
+      c = vCol * mix(0.10, 0.36, smoothstep(-0.95, 0.75, q.y));
+      c = mix(c, out2, smoothstep(0.03, 0.06, min(wx, 1.0 - wx)) * smoothstep(-0.48, -0.43, q.y) * smoothstep(0.53, 0.48, q.y));
     } else if (face == 1) c = vec3(0.05, 0.05, 0.06);
     // 两排座椅（按深度分层，做出视差）
     for (int i = 0; i < 2; i++) {
@@ -439,18 +509,22 @@ void main() {
         float sx = fract(s.x / 0.82) * 0.82;
         float ed = min(sx - 0.16, 0.62 - sx);
         float seat = step(0.0, ed) * step(s.y, -0.05 - 0.10 * pow(smoothstep(0.12, 0.0, ed), 2.0));
-        vec3 sc = mix(vec3(0.030, 0.048, 0.115), vec3(0.075, 0.115, 0.24), smoothstep(-0.55, -0.04, s.y));
+        vec3 sc = mix(vec3(0.020, 0.028, 0.060), vec3(0.060, 0.088, 0.165), smoothstep(-0.55, -0.04, s.y));
         sc *= 0.55 + 0.45 * smoothstep(0.0, 0.07, ed) + 0.35 * smoothstep(0.03, 0.0, abs(s.y + 0.13)) ;
         float rider = step(0.45, h1(floor(s.x / 0.82) * 3.1 + seed * 7.0 + float(i) * 13.0));
         float hd = smoothstep(0.012, -0.012, length(vec2(sx - 0.39, s.y - 0.16)) - 0.105);
         c = mix(c, sc * (i == 0 ? 0.75 : 0.45), seat);
         c = mix(c, vec3(0.03, 0.025, 0.025), hd * rider);
-        float pole = smoothstep(0.022, 0.012, abs(sx - 0.05)) * float(1 - i);
-        c = mix(c, vec3(1.0, 0.62, 0.05) * 0.8, pole);
+        float pole = smoothstep(0.016, 0.008, abs(sx - 0.05)) * float(1 - i) * step(0.5, fract(floor(s.x / 0.82) * 0.5));
+        c = mix(c, vec3(0.62, 0.40, 0.05) * (0.55 + 0.45 * smoothstep(-0.6, 0.6, s.y)), pole);
       }
     }
     if (deck > 1.5) { c *= 0.6; }
-    col = mix(c * vDat.z, vec3(0.006), sat(fr)) + refl;
+    // 掠射时玻璃更像镜子：街上的霓虹在整排车窗上拖成流光，盖过车厢里的细节
+    vec3 Nw = panelN(N, 0.010);
+    float Fg = 0.05 + 0.95 * pow(1.0 - max(dot(Nw, V), 0.0), 4.0);
+    if (abs(N.x) > 0.5) refl = canyon(vP, reflect(-V, Nw)) * Fg * 1.1;
+    col = mix(c * vDat.z, vec3(0.006), sat(fr)) * (1.0 - 0.80 * Fg) + refl;
     tone = mix(0.66, 0.2, sat(fr));
   }
   emit(col, N, tone);
@@ -458,6 +532,8 @@ void main() {
 
 // ───────────────────────── 3：冷气机 / 卷闸 / 海报 / 布 ─────────────────────────
 const SURFACE = /* glsl */ `
+${PRINT}
+${CANYON}
 void main() {
   int id = int(vDat.x + 0.5);
   vec3 N = normalize(vN);
@@ -517,17 +593,36 @@ void main() {
       vec3 a = h32(vec2(seed, 1.0)), b = h32(vec2(seed, 7.0));
       vec3 base = mix(vCol, a * vec3(1.0, 0.5, 0.7), step(0.5, k + vUv.y * 0.4));
       base = mix(base, b, step(0.84, k));
-      float letters = step(0.35, h2(floor(vUv * vec2(4.2, 1.0) + seed))) * step(0.16, vUv.y) * step(vUv.y, 0.36) * step(k, 0.45);
-      alb = mix(base, vec3(0.92), letters);
+      // 商号正字：车身两侧各一行，车尾一块排两行
+      float aa = distance(vP, uEye) * uPix * 0.75 / max(dot(N, V), 0.25), ink = 0.0;
+      if (seed > 60.0) {
+        vec2 q = vec2(vUv.x - 0.55, 0.55 - vUv.y) / 0.45 + 1.0;
+        ivec2 g = ivec2(floor(q));
+        if (min(g.x, g.y) >= 0 && max(g.x, g.y) < 2) ink = inkOf(COACH[12 + g.y * 2 + g.x], vec2(fract(q.x) - 0.5, 0.5 - fract(q.y)) + 0.5, aa / 0.45);
+      } else {
+        int row = int(mod(floor(vUv.x * 0.16 + seed * 0.13) + (seed > 40.0 ? 1.0 : 0.0), 2.0));
+        float x = (k / 0.16 - 0.20) / 0.42;
+        int i = int(floor(x));
+        if (i >= 0 && i < COACH_N[row]) ink = inkOf(COACH[row * 6 + i], vec2((fract(x) - 0.5) * 0.42, vUv.y - 0.24) / 0.38 + 0.5, aa / 0.38);
+      }
+      alb = mix(base, vec3(0.92), ink);
+      if (seed < 60.0) alb = mix(alb, vec3(0.86, 0.66, 0.30), max(rule(vUv.y - 0.030, 0.010, aa), rule(vUv.y - 0.450, 0.010, aa)));
       tone = 0.5 + 0.3 * lum(alb);
       back = alb * (fluence(vP + N * 1.4) * 0.7 + 0.11);
+      vec3 Nw = panelN(N, 0.022);
+      back += canyon(vP, reflect(-V, Nw)) * (0.05 + 0.90 * pow(1.0 - max(dot(Nw, V), 0.0), 4.0));
     } else {
-      vec2 g = floor(vUv * vec2(6.0, 9.0));
-      float blk = step(0.5, h2(g + seed));
-      alb = mix(vCol, h32(vec2(seed, 3.0)) * 0.8, step(vUv.y, 0.35 + 0.3 * h1(seed)));
-      alb = mix(alb, vec3(0.05), blk * step(0.55, vUv.y) * 0.8);
-      alb *= 0.7 + 0.4 * vnoise(vUv * 9.0 + seed);
-      tone = 0.75 - 0.5 * blk;
+      // 街招：纸角被撕走一块，纸面有皱褶和水渍
+      vec2 sz = vec2(vDat.w, vDat.w * 1.41), p = vUv * sz;
+      vec2 torn = vec2(h1(seed + 3.0) < 0.5 ? p.x : sz.x - p.x, h1(seed + 5.0) < 0.5 ? p.y : sz.y - p.y);
+      if (torn.x + torn.y < 0.05 + 0.09 * vnoise(p * 21.0 + seed) + 0.10 * h1(seed + 7.0)) discard;
+      int b = int(h1(seed * 1.7 + 0.3) * float(BILLS));
+      vec3 sheet = b == 0 ? vec3(0.78, 0.58, 0.08) : b == 1 ? vec3(0.70, 0.69, 0.63) : b == 2 ? vec3(0.76, 0.66, 0.56) : b == 3 ? vec3(0.50, 0.030, 0.024) : vec3(0.05, 0.17, 0.12);
+      vec3 inkC = b == 0 ? vec3(0.42, 0.012, 0.012) : b == 1 ? vec3(0.020, 0.040, 0.22) : b == 2 ? vec3(0.46, 0.016, 0.014) : b == 3 ? vec3(0.80, 0.56, 0.14) : vec3(0.78, 0.76, 0.66);
+      float ink = billInk(b, p, sz, distance(vP, uEye) * uPix * 0.75 / max(dot(N, V), 0.25));
+      alb = mix(sheet, inkC, ink * (0.80 + 0.20 * vnoise(p * 34.0 + seed)));
+      alb *= 0.62 + 0.40 * vnoise(p * 13.0 + seed) + 0.14 * vnoise(p * vec2(60.0, 9.0) + seed);
+      tone = 0.18 + 0.70 * pow(lum(alb), 0.6);
     }
     rough = 0.35;
   } else {
@@ -628,21 +723,7 @@ void main() {
 
 // ───────────────────────── 6：车漆 / 车窗玻璃 ─────────────────────────
 const COAT = /* glsl */ `
-/** 街谷反射：反射光线落到两侧楼面，取该处光场的颜色，再切成一块块招牌形状的亮斑 */
-vec3 canyon(vec3 P, vec3 R) {
-  float xw = R.x > 0.0 ? -1.4 : -17.6;
-  float t = clamp((xw - P.x) / (abs(R.x) > 1e-3 ? R.x : 1e-3), 0.4, 70.0);
-  vec3 Q = P + R * t;
-  vec3 f = fluence(Q) * exp(-max(Q.y - 20.0, 0.0) * 0.2);
-  vec2 g = vec2(Q.z / 1.7 + h1(floor(Q.y / 3.3) + 2.0) * 3.0, Q.y / 3.3);
-  vec2 q = abs(fract(g) - 0.5);
-  vec3 h = h32(floor(g) + (R.x > 0.0 ? 5.0 : 61.0));
-  float blur = min(0.09 + 0.004 * t, 0.3);
-  float box = smoothstep(0.36 + blur, 0.36 - blur, q.x) * smoothstep(0.40 + blur, 0.40 - blur, q.y);
-  vec3 c = f * (0.10 + step(0.38, h.x) * 1.7 * box * (0.4 + h.y));
-  return max(mix(vec3(lum(c)), c, 1.7), 0.0);
-}
-void main() {
+${CANYON}void main() {
   int id = int(vDat.x + 0.5);
   vec3 N = normalize(vN);
   vec3 V = normalize(uEye - vP);
@@ -664,7 +745,7 @@ void main() {
     // 清漆层像镜子：沿街霓虹在车身上拖成流光，近处招牌再把整片漆面染上颜色
     bool street = vP.x < 0.5 && vP.z > -130.0 && vP.y < 6.0;
     if (street) {
-      vec3 Nw = normalize(Nb + (vec3(0.0, vnoise(vLp.zy * vec2(1.7, 6.0)), vnoise(vLp.zy * vec2(2.3, 5.0) + 9.0)) - vec3(0.0, 0.5, 0.5)) * 0.022);
+      vec3 Nw = panelN(Nb, 0.022);
       refl = canyon(vP, reflect(-V, Nw));
       F = 0.05 + 0.95 * pow(1.0 - max(dot(Nw, V), 0.0), 3.8);
     }

@@ -127,7 +127,7 @@ const peakTower = (w: World): void => {
 const ridgeLights = (w: World): void => {
   w.chunk('h:mast');
   const steel: Mat = {id: MAT.METAL, c: hex(0x59636b), seed: 2};
-  const lamp = (p: V3, s: number, c: V3, p0: number): void => w.g.box(WORLD, p[0], p[1], p[2], s, s, s, {id: MAT.LAMP, c, p0});
+  const lamp = (p: V3, s: number, c: V3, p0: number): void => w.g.bulb(p, [s, s, s], c, p0);
   for (const [x, h] of [[-352, 26], [-336, 38], [-321, 22], [384, 24]]) {
     const y = terrain(x, CREST);
     w.g.cyl([x, y - 3, CREST - 2], [x, y + h, CREST - 2], 0.55, 5, steel, false, 0.22);

@@ -1,7 +1,7 @@
 /** 中环塔楼 / 轮廓灯 / 船帆。接在 solid.ts 的公共头之后使用。 */
 import {WAVE_CORE, WAVE_SPEED} from '../film/show';
 
-const CITY_HEAD = /* glsl */ `
+export const CITY_HEAD = /* glsl */ `
 const float WAVE_SPEED = ${WAVE_SPEED.toFixed(1)}, WAVE_CORE = ${WAVE_CORE.toFixed(1)};
 uniform vec4 uPulse;  // x 底鼓 y 拍掌 z 小节重拍 w 连续拍数
 uniform vec4 uIgn;    // 点亮波：起点 xyz + 半径
@@ -103,23 +103,27 @@ vec3 lamps(vec2 c, float seed, float dens, vec2 k) {
   vec3 l = mix(lc * (0.14 + 1.25 * a.y * a.y) * step(a.x, p), vec3(0.90, 0.78, 0.66) * 0.556 * p, smoothstep(0.45, 1.1, k.x * 3.0 / gw));
   return l * mix(wn, 0.84, smoothstep(0.45, 1.1, k.x));
 }
-/** 近看能望进去：天花灯盘、隔断、家具剪影、拉了一半的百叶，都随视角滑动 */
-float room(vec2 uv, vec2 c, float y, vec2 cs, float sill, vec3 tv, float seed) {
+/** 花纹比像素还密时换成它的平均值。cyc：一个像素跨过几个周期 */
+float soft(float x, float avg, float cyc) { return mix(x, avg, smoothstep(0.12, 0.45, cyc)); }
+/** 近看能望进去：天花灯盘、隔断、家具剪影、拉了一半的百叶，都随视角滑动。px 是一个像素在墙面上盖住的米数 */
+float room(vec2 uv, vec2 c, float y, vec2 cs, float sill, vec3 tv, float seed, vec2 px) {
   float tc = tv.y > 1e-3 ? (cs.y - 0.10 - y) / tv.y : 1.0e3;
   float tf = tv.y < -1e-3 ? -y / tv.y : 1.0e3;
   float tb = 7.0 / max(tv.z, 0.05);
   float t = min(tb, min(tc, tf));
   vec3 q = vec3(uv.x, y, 0.0) + tv * t;
   float L;
-  if (t == tc) L = 0.24 + 3.2 * smoothstep(0.24, 0.14, abs(fract(q.z / 1.7 + 0.2) - 0.5) * 1.7) * step(0.24, fract(q.x / 1.3));
-  else if (t == tf) L = 0.08 + 0.10 * step(0.55, h2(floor(q.xz * vec2(0.9, 1.3)) + c.y));
+  // 仰视时视线在天花上掠得很远，一个像素往里能跨过好几排灯
+  vec2 run = vec2(px.x + px.y * abs(tv.x / tv.y), px.y * tv.z / abs(tv.y));
+  if (t == tc) L = 0.24 + 3.2 * soft(smoothstep(0.24, 0.14, abs(fract(q.z / 1.7 + 0.2) - 0.5) * 1.7), 0.224, run.y / 1.7) * soft(step(0.24, fract(q.x / 1.3)), 0.76, run.x / 1.3);
+  else if (t == tf) L = 0.08 + 0.10 * soft(step(0.55, h2(floor(q.xz * vec2(0.9, 1.3)) + c.y)), 0.45, max(run.x * 0.9, run.y * 1.3));
   else {
     L = 0.24 + 0.32 * h2(vec2(floor(q.x * 0.62), c.y * 3.0) + seed);
     L *= mix(0.30, 1.0, smoothstep(0.50, 0.56, q.y - 0.55 * h2(vec2(floor(q.x * 1.7), c.y + 9.0))));
   }
   L *= exp(-q.z * 0.075);
   float b = h2(c + seed * 19.0);
-  if (b < 0.26 && y > cs.y - (cs.y - sill) * mix(0.25, 1.1, fract(b * 31.0))) L = 0.36 * (0.74 + 0.26 * sin(y * 74.0));
+  if (b < 0.26 && y > cs.y - (cs.y - sill) * mix(0.25, 1.1, fract(b * 31.0))) L = 0.36 * (0.74 + 0.26 * sin(y * 74.0) * smoothstep(0.050, 0.018, px.y));
   return L;
 }
 /**
@@ -137,7 +141,7 @@ vec3 curtain(vec2 uv, vec3 tv, vec3 N, vec3 V, vec2 cs, vec4 fin, float sill, fl
   vec3 env = cityRefl(reflect(-V, n), vP) * F * 1.6;
   vec3 l = lamps(c, seed, dens, k) * pw;
   float det = smoothstep(0.34, 0.12, k.x * uPxScale); // 从多近开始看得见室内，按 1080p 算：两种分辨率里同一栋楼一样亮
-  float L = det > 0.0 ? mix(0.50, room(uv, c, f.y, cs, sill, tv, seed), det) : 0.50;
+  float L = det > 0.0 ? mix(0.50, room(uv, c, f.y, cs, sill, tv, seed, px), det) : 0.50;
   vec3 o = tint * amb * 0.12 + env + l * L * 1.55 * (1.0 - F);
   // 窗间墙是背漆玻璃：同样反光，但不透光
   o = mix(o, tint * amb * 0.62 + env * 0.62, band(uv.y, sill, cs.y, px.y));
@@ -336,7 +340,7 @@ void main() {
     // 会展门厅、渡轮码头：通高玻璃后面的暖色大厅。近看能望进去——天花灯带、隔断、人影都随视角滑动；远看是一段亮一段暗的连续灯光
     vec2 cs = vec2(1.30, 3.45), fp = footprint(tv), k = floor(uv / cs), f = uv - k * cs;
     float det = smoothstep(0.45, 0.16, fp.x / cs.x * uPxScale);
-    float L = det > 0.0 ? mix(0.44, room(uv, k, f.y, cs, 0.24, tv, seed), det) : 0.44;
+    float L = det > 0.0 ? mix(0.44, room(uv, k, f.y, cs, 0.24, tv, seed, fp), det) : 0.44;
     float bay = vnoise(vec2(uv.x * 0.13 + seed * 3.0, k.y * 5.0 + seed));
     vec3 lit = mix(vec3(1.0, 0.60, 0.29), vec3(1.0, 0.79, 0.56), h2(vec2(k.y, seed))) * L * (0.12 + 0.95 * bay * bay);
     float solid = max(max(band(uv.x, 0.09, cs.x, fp.x), band(uv.x, 0.26, cs.x * 4.0, fp.x)), max(band(uv.y, 0.46, cs.y, fp.y), 0.7 * band(uv.y - 2.5, 0.07, cs.y, fp.y)));
@@ -428,31 +432,31 @@ void main() {
   emit(c, N, 0.5);
 }`;
 
-/** 轮廓灯：常亮 / 随底鼓 / 随拍掌 / 自下而上的追光 / 只在近处和海上看才全亮的斜撑 / 路灯 */
-export const EDGE_FRAG = /* glsl */ `
-${CITY_HEAD}
-void main() {
-  vec3 N = normalize(vN);
-  vec3 V = normalize(uEye - vP);
-  int mode = int(vDat.w + 0.5);
+/** 轮廓灯此刻的亮度倍数：0 常亮 1 随底鼓 2 随拍掌 3 自下而上追光 4 同 3，只在近处和海上看才全亮 5 路灯 */
+export const EDGE_LEVEL = /* glsl */ `
+float edgeLevel(vec3 P, int mode, float seed) {
   float k = 0.95;
   if (mode == 1) k = 0.55 + 1.0 * uPulse.x + 0.4 * uPulse.z;
   else if (mode == 2) k = 0.55 + 1.0 * uPulse.y + 0.4 * uPulse.z;
   else if (mode == 5) k = 1.0;
-  else if (mode >= 3) {
-    float y = vP.y;
-    k = 0.42 + 1.9 * exp(-pow((y - uSince * 240.0) / 17.0, 2.0)) + 0.55 * uPulse.z;
-  }
-  if (mode == 4) k *= max(0.16, max(smoothstep(-300.0, -345.0, uEye.z), smoothstep(125.0, 70.0, distance(uEye.xz, vP.xz))));
-  float pw = (vP.z < -500.0 && vP.z > -990.0) || (vP.y < 9.0 && vP.z > -990.0 && vP.x < 640.0 && mode != 5) ? 1.0 : power(vP, vDat.y);
-  if (vP.y > 9.0) {
-    vec3 wv = skyline(vP.x, vP.y, 110.0);
+  else if (mode >= 3) k = 0.42 + 1.9 * exp(-pow((P.y - uSince * 240.0) / 17.0, 2.0)) + 0.55 * uPulse.z;
+  if (mode == 4) k *= max(0.16, max(smoothstep(-300.0, -345.0, uEye.z), smoothstep(125.0, 70.0, distance(uEye.xz, P.xz))));
+  if (!((P.z < -500.0 && P.z > -990.0) || (P.y < 9.0 && P.z > -990.0 && P.x < 640.0 && mode != 5))) k *= power(P, seed);
+  if (P.y > 9.0) {
+    vec3 wv = skyline(P.x, P.y, 110.0);
     k *= 1.0 + 1.1 * wv.x + 1.3 * wv.y;
   }
-  vec3 lin = vCol;
-  float nv = max(dot(N, V), 0.0);
-  vec3 c = mix(lin, vec3(1.0), 0.38 * nv * nv) * vDat.z * k * pw * 1.15;
-  emit(c, N, 0.95);
+  return k * 1.15;
+}
+`;
+/** 灯管实体：只用在镜像通道，外加少数做成灯箱的方块。主画面里的灯管见 edge.ts */
+export const EDGE_FRAG = /* glsl */ `
+${CITY_HEAD}
+${EDGE_LEVEL}
+void main() {
+  vec3 N = normalize(vN);
+  float nv = max(dot(N, normalize(uEye - vP)), 0.0);
+  emit(mix(vCol, vec3(1.0), 0.38 * nv * nv) * vDat.z * edgeLevel(vP, int(vDat.w + 0.5), vDat.y), N, 0.95);
 }`;
 
 /** 中式硬帆：底部射灯打亮、逐幅鼓起的布面、撑条阴影、焰火从背后透光 */

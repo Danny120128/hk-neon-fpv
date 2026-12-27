@@ -245,7 +245,7 @@ export const shutter = (w: World, rng: Rng, f: Frame, u: number, ww: number, gh:
   w.g.box(f, u, sh + 0.2, 0.17, ww + 0.1, 0.34, 0.34, {id: MAT.METAL, c: mul(c, 0.8), seed: rng.f() * 90}, SKIP.W0);
   if (rng.chance(0.55)) {
     const p = (a: number, b: number): V3 => local(f, u + rng.range(-0.1, 0.1) * 0 + a * 0.3 + (ww / 2 - 0.6) * 0.6, 1.35 + b * 0.42, 0.1);
-    w.g.quad(p(-1, -1), p(1, -1), p(1, 1), p(-1, 1), {id: MAT.POSTER, c: rng.pick(CLOTHS), seed: rng.f() * 90}, [0, 0, 1, 1], f.w);
+    w.g.quad(p(-1, -1), p(1, -1), p(1, 1), p(-1, 1), {id: MAT.POSTER, c: rng.pick(CLOTHS), seed: rng.f() * 90, p1: 0.6}, [0, 0, 1, 1], f.w);
   }
 };
 

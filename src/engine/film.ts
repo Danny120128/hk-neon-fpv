@@ -151,7 +151,7 @@ export class Film {
       uVolDim: {value: new THREE.Vector3(VOL.w, VOL.h, VOL.d)},
       uAmb: {value: new THREE.Vector3()}, uLightGain: {value: 1}, uKick: {value: 0}, uBeat: {value: 0},
       uWave: {value: new THREE.Vector4(...WAVE_ORIGIN, -1)}, uArr: {value: ARRIVAL}, uWaveV: {value: 0}, uImpact: {value: -1}, uHit: {value: 0},
-      uAtlas: {value: null}, uSignTex: {value: null},
+      uAtlas: {value: null}, uSignTex: {value: null}, uPr: {value: []},
       uSky: {value: new THREE.Vector4(1, 1, 0, 0)},
       tC: {value: null}, tG: {value: null},
       uDraw: {value: 1}, uBoil: {value: 0}, uInk: {value: -1}, uInkO: {value: v3(cometAt(T.subBoom))},
@@ -435,6 +435,7 @@ export class Film {
     u.tC.value = rig.g.textures[0];
     u.tG.value = rig.g.textures[1];
     this.pComp.render(r, rig.comp);
+    r.render(this.city.glow, this.cam);
 
     // —— 4. 雨丝与飞溅 ——
     if (t < T.drop + 1.6) {

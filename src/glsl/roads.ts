@@ -192,10 +192,13 @@ vec3 streets(vec3 P, vec3 V, float px, float pw, out float wet, out float road) 
           float along = (X.x - o.x) * dir;
           if (cab && nn.y < 0.5) cc = vec3(0.010, 0.012, 0.016) + vec3(0.05, 0.045, 0.06) * (0.3 + 0.7 * q.r.y);
           if (tall && nn.y < 0.5) {
-            // 巴士、小巴：一格格亮着的车窗
-            float y = X.y / (2.0 * q.h.y), lv = q.kind == 3.0 ? fract(y * 2.0) : y;
-            float w = smoothstep(0.42, 0.50, lv) * smoothstep(0.92, 0.84, lv) * (abs(nn.x) > 0.5 ? 1.0 : band(X.x - q.s + 20.0, 0.52, 0.64, max(ps, px)));
-            cc = mix(cc, vec3(1.0, 0.86, 0.62) * 0.95 * pw, w * 0.85);
+            // 巴士、小巴：亮着的车窗。每扇明暗不一，下半截有乘客挡着；窗柱只比玻璃暗一点，俯瞰时不会像一排琴键
+            float y = X.y / (2.0 * q.h.y), dk = q.kind == 3.0 ? floor(y * 2.0) : 0.0, lv = q.kind == 3.0 ? fract(y * 2.0) : y;
+            float xw = X.x - q.s + 20.0, fw = max(ps, px), one = sat(1.3 - fw / 0.64);
+            float w = smoothstep(0.42, 0.50, lv) * smoothstep(0.92, 0.84, lv) * (abs(nn.x) > 0.5 ? 1.0 : mix(0.45, 1.0, band(xw, 0.55, 0.64, fw)));
+            vec2 hv = mix(vec2(0.5), h22(vec2(floor(xw / 0.64), q.r.x * 97.0 + dk * 7.0)), one);
+            float sit = mix(1.0, 0.45, step(0.42, hv.y) * smoothstep(0.74, 0.62, lv));
+            cc = mix(cc, vec3(1.0, 0.82, 0.56) * (0.24 + 0.46 * hv.x) * sit * pw, w * 0.85);
           }
           if (abs(nn.x) > 0.5 && !cab) {
             // 车头、车尾各两盏灯：小于一个像素时保持总能量

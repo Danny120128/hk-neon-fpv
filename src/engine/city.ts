@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import {T, kick} from '../film/timeline';
 import {CLASS_COUNT, CLASS_OF, SOLID_FRAGS, SOLID_VERT} from '../glsl/solid';
+import {EDGE_LINE_FRAG, EDGE_LINE_VERT} from '../glsl/edge';
 import {GROUND_FRAG, GROUND_VERT} from '../glsl/ground';
 import {SIGN_FRAG, SIGN_VERT} from '../glsl/sign';
 import {CAFE_GLYPHS} from '../glsl/cafe';
+import {PRINT_GLYPHS} from '../glsl/print';
 import {ATLAS_H, ATLAS_W, Cell, FontKey} from '../world/glyphs';
+import {BAR} from '../world/mesh';
 import {WATER_FRAG} from '../glsl/water';
 import {BOATS, SHORE, boatAt, buildBoats, buildCentral} from '../world/central';
 import {ALLEY, STREET, buildCity} from '../world/street';
@@ -37,6 +40,8 @@ export class CityScene {
   readonly world = new World();
   readonly solid = new THREE.Scene();
   readonly ground = new THREE.Scene();
+  /** 楼体轮廓灯：合成之后按扫过的面积叠上去，见 glsl/edge.ts */
+  readonly glow = new THREE.Scene();
   readonly atlas: THREE.DataTexture;
   private items: Item[] = [];
   private groundItems: Item[] = [];
@@ -44,6 +49,7 @@ export class CityScene {
   readonly signMat: THREE.RawShaderMaterial;
   readonly groundMat: THREE.RawShaderMaterial;
   readonly waterMat: THREE.RawShaderMaterial;
+  readonly glowMat: THREE.RawShaderMaterial;
   readonly cafeCells: Cell[];
 
   constructor(shared: Uniforms) {
@@ -58,6 +64,10 @@ export class CityScene {
     this.signMat = mk(SIGN_VERT, SIGN_FRAG);
     this.groundMat = mk(GROUND_VERT, GROUND_FRAG);
     this.waterMat = mk(GROUND_VERT, WATER_FRAG);
+    this.glowMat = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3, vertexShader: EDGE_LINE_VERT, fragmentShader: EDGE_LINE_FRAG, uniforms: shared, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+    });
 
     for (const c of w.chunks.values()) {
       if (c.key.startsWith('v:') || c.key.startsWith('w:')) continue;
@@ -81,6 +91,10 @@ export class CityScene {
     this.buildGround();
     this.buildSea();
     this.cafeCells = CAFE_GLYPHS.map(([kind, font, text, res]) => (kind === 'char' ? w.atlas.char(font as FontKey, text, res) : w.atlas.word(font as FontKey, text)));
+    shared.uPr.value = PRINT_GLYPHS.map(([font, ch]) => {
+      const c = w.atlas.char(font, ch);
+      return new THREE.Vector4(c.u0, c.v0, c.u1, c.v1);
+    });
     // 图集在所有招牌登记完字形之后才一次性生成
     this.atlas = dataTex(w.atlas.build(), ATLAS_W, ATLAS_H, THREE.RedFormat, THREE.UnsignedByteType, true);
   }
@@ -94,29 +108,40 @@ export class CityScene {
         it.max[k] = Math.max(it.max[k], b[k] + 0.4);
       }
     };
-    const add = (g: THREE.BufferGeometry, m: THREE.Material): void => {
+    const add = (to: THREE.Scene, g: THREE.BufferGeometry, m: THREE.Material, mirrorOnly = false): void => {
       const mesh = new THREE.Mesh(g, m);
       mesh.frustumCulled = false;
       mesh.matrixAutoUpdate = false;
-      this.solid.add(mesh);
+      mesh.userData.mirrorOnly = mirrorOnly;
+      to.add(mesh);
       it.meshes.push(mesh);
     };
     const s = c.solid;
-    if (s.idx.length) {
+    if (s.pos.length) {
       grow(s.min, s.max);
       const attrs = {position: f32(s.pos, 3), normal: f32(s.nor, 3), uv: f32(s.uv, 2), aDat: f32(s.dat, 4), aCol: f32(s.col, 4)};
-      const by: number[][] = Array.from({length: CLASS_COUNT}, () => []);
-      for (let i = 0; i < s.idx.length; i += 3) {
-        const id = Math.round(s.dat[s.idx[i] * 4]);
-        by[CLASS_OF[id]].push(s.idx[i], s.idx[i + 1], s.idx[i + 2]);
-      }
-      by.forEach((idx, k) => {
-        if (!idx.length) return;
-        const g = new THREE.BufferGeometry();
-        for (const [n, a] of Object.entries(attrs)) g.setAttribute(n, a);
-        g.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
-        add(g, this.materials[k]);
-      });
+      const by = (list: number[], mirrorOnly: boolean): void => {
+        const cls: number[][] = Array.from({length: CLASS_COUNT}, () => []);
+        for (let i = 0; i < list.length; i += 3) cls[CLASS_OF[Math.round(s.dat[list[i] * 4])]].push(list[i], list[i + 1], list[i + 2]);
+        cls.forEach((idx, k) => {
+          if (!idx.length) return;
+          const g = new THREE.BufferGeometry();
+          for (const [n, a] of Object.entries(attrs)) g.setAttribute(n, a);
+          g.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
+          add(this.solid, g, this.materials[k], mirrorOnly);
+        });
+      };
+      by(s.idx, false);
+      by(s.idxM, true);
+    }
+    if (s.bars.length) {
+      const g = new THREE.InstancedBufferGeometry();
+      g.setAttribute('position', f32([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0], 3));
+      g.setIndex([0, 1, 2, 0, 2, 3]);
+      const d = new THREE.InstancedInterleavedBuffer(new Float32Array(s.bars), BAR);
+      [['aA', 4, 0], ['aB', 4, 4], ['aC', 4, 8], ['aM', 2, 12]].forEach(([k, n, at]) => g.setAttribute(k as string, new THREE.InterleavedBufferAttribute(d, n as number, at as number)));
+      g.instanceCount = s.bars.length / BAR;
+      add(this.glow, g, this.glowMat);
     }
     const q = c.sign;
     if (q.idx.length) {
@@ -130,7 +155,7 @@ export class CityScene {
       g.setAttribute('aCol2', f32(q.col2, 3));
       g.setAttribute('aLoc', f32(q.loc, 4));
       g.setIndex(new THREE.BufferAttribute(new Uint32Array(q.idx), 1));
-      add(g, this.signMat);
+      add(this.solid, g, this.signMat);
     }
     return it;
   }
@@ -270,7 +295,7 @@ export class CityScene {
           v = c.visible(lo, hi);
         } else v = c.visible(it.min, it.max);
       }
-      for (const m of it.meshes) m.visible = v;
+      for (const m of it.meshes) m.visible = v && !(ground && m.userData.mirrorOnly);
     }
     if (ground) {
       for (const it of this.groundItems) {
