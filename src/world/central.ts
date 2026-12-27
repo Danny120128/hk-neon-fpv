@@ -1,0 +1,596 @@
+import {V3, add, mix, norm, sub} from './math';
+import {Frame, Geo, MAT, Mat, SKIP, WORLD, hex, local} from './mesh';
+import {Rng} from './rng';
+import {NEON, SIGN_STYLE, World} from './world';
+import {T} from '../film/timeline';
+
+/**
+ * 中环 → 维港。整体按真实尺寸约 0.58 倍缩放，保持天际线比例但让穿越机的速度感更强。
+ * 坐标：海岸线在 z = SHORE，镜头最后从海上（-Z）回望 +Z；画面右侧 = -X = 西（国金一侧）。
+ */
+export const SHORE = -336;
+
+/** 塔楼立面风格，写在 aDat.z */
+export const TOWER = {
+  OFFICE: 0, HOME: 1, BOC: 2, GRID: 3, RAINBOW: 4, HSBC: 5, MEDIA: 6, FINS: 7, ROUND: 8, PLAIN: 9, GOLD: 10, BOAT: 11,
+} as const;
+
+const tower = (style: number, c: V3, seed: number, h: number): Mat => ({id: MAT.TOWER, c, seed, p0: style, p1: h});
+/** 建筑轮廓灯：p0 亮度，p1 动态模式（0 常亮 1 随底鼓 2 随拍掌 3 自下而上追光） */
+const edge = (c: V3, p0: number, mode: number, seed = 0): Mat => ({id: MAT.EDGE, c, seed, p0, p1: mode});
+
+const line = (g: Geo, a: V3, b: V3, r: number, m: Mat): void => {
+  // 长线分段，追光与透视线宽才准确
+  const L = Math.hypot(...sub(b, a));
+  const n = Math.max(1, Math.ceil(L / 16));
+  const pts: V3[] = [];
+  for (let i = 0; i <= n; i++) pts.push([mix(a[0], b[0], i / n), mix(a[1], b[1], i / n), mix(a[2], b[2], i / n)]);
+  g.tube(pts, r, 4, m, false);
+};
+
+const block = (w: World, x: number, z: number, sx: number, sz: number, y0: number, h: number, m: Mat, tag: string | null = 'tower'): void => {
+  w.g.box(WORLD, x, y0 + h / 2, z, sx, h, sz, m, SKIP.V0);
+  if (tag) w.collide([x - sx / 2, y0, z - sz / 2], [x + sx / 2, y0 + h, z + sz / 2], tag);
+};
+
+/** 多边形柱体（平面点逆时针，从上往下看），顶面可倾斜 */
+const prism = (w: World, pts: [number, number][], y0: number, tops: number[], m: Mat, cap: Mat): void => {
+  const n = pts.length;
+  let run = 0;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    // 外法线：平面点在 xz 中按"俯视逆时针"给出时，外侧为 (dz, -dx)
+    const nn = norm([b[1] - a[1], 0, -(b[0] - a[0])]);
+    const g = w.g;
+    const i0 = g.vert([a[0], y0, a[1]], nn, run, 0, m);
+    g.vert([b[0], y0, b[1]], nn, run + L, 0, m);
+    g.vert([b[0], tops[(i + 1) % n], b[1]], nn, run + L, tops[(i + 1) % n] - y0, m);
+    g.vert([a[0], tops[i], a[1]], nn, run, tops[i] - y0, m);
+    g.idx.push(i0, i0 + 2, i0 + 1, i0, i0 + 3, i0 + 2);
+    run += L;
+  }
+  const c: V3 = [0, 0, 0];
+  pts.forEach((p, i) => { c[0] += p[0] / n; c[1] += tops[i] / n; c[2] += p[1] / n; });
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    w.g.tri([a[0], tops[i], a[1]], c, [b[0], tops[(i + 1) % n], b[1]], cap);
+  }
+};
+
+// ───────────────────────── 地标 ─────────────────────────
+/** 中银大厦：四个三棱柱逐级收分 + 白色斜撑灯线 */
+const bankOfChina = (w: World, x: number, z: number): void => {
+  w.chunk('c:boc');
+  const s = 14.5;
+  const U = 30; // 一个立方体模数
+  const c: [number, number] = [x, z];
+  const k: [number, number][] = [[x - s, z - s], [x + s, z - s], [x + s, z + s], [x - s, z + s]];
+  // 四片三棱柱对应四条边：北（面向维港 -Z）最矮，南最高
+  const tops = [2.5 * U, 4.6 * U, 6.0 * U, 3.7 * U];
+  const glass = tower(TOWER.BOC, hex(0x9fb6c8), 88, 190);
+  const cap = tower(TOWER.PLAIN, hex(0x6f8290), 88, 190);
+  const L = edge([0.86, 0.94, 1], 7.0, 3, 5);
+  for (let i = 0; i < 4; i++) {
+    const a = k[i];
+    const b = k[(i + 1) % 4];
+    const h = tops[i];
+    // 顶面从外边向中轴升起半个模数
+    prism(w, [a, b, c], 0, [h, h, h + U * 0.8], glass, cap);
+    const A = (p: [number, number], y: number): V3 => {
+      const o = 0.16;
+      return [p[0] + Math.sign(p[0] - x) * o, y, p[1] + Math.sign(p[1] - z) * o];
+    };
+    for (let j = 0; j * U < h - 1; j++) {
+      const y0 = j * U;
+      const y1 = Math.min(h, (j + 1) * U);
+      const f = (y1 - y0) / U;
+      const at = (t: number): [number, number] => [mix(a[0], b[0], t), mix(a[1], b[1], t)];
+      const nx = Math.sign(b[1] - a[1]) * 0.16;
+      const nz = -Math.sign(b[0] - a[0]) * 0.16;
+      const P = (t: number, y: number): V3 => { const q = at(t); return [q[0] + nx, y, q[1] + nz]; };
+      line(w.g, P(0, y0), P(f, y1), 0.17, L);
+      line(w.g, P(1, y0), P(1 - f, y1), 0.17, L);
+    }
+    line(w.g, A(a, 0), A(a, Math.max(h, tops[(i + 3) % 4])), 0.2, L);
+    line(w.g, A(a, h), A(b, h), 0.18, L);
+    line(w.g, A(a, h), [x, h + U * 0.8, z], 0.18, L);
+    line(w.g, A(b, h), [x, h + U * 0.8, z], 0.18, L);
+  }
+  for (const dx of [-2.6, 2.6]) line(w.g, [x + dx, 6.0 * U + 14, z + 3], [x + dx, 6.0 * U + 52, z + 3], 0.22, edge([1, 1, 1], 6, 0));
+  w.collide([x - s, 0, z - s], [x + s, 204, z + s], 'tower');
+};
+
+/** 国金二期：方形平面逐级退台 + 爪形冠冕 */
+const ifc = (w: World, x: number, z: number): void => {
+  w.chunk('c:ifc');
+  const H = 236;
+  const tiers: [number, number, number][] = [[0, 0.40, 30], [0.40, 0.66, 28], [0.66, 0.84, 25.4], [0.84, 0.95, 22]];
+  for (const [a, b, s] of tiers) block(w, x, z, s, s, a * H, (b - a) * H, tower(TOWER.FINS, hex(0xc4d2de), 51, H));
+  const y0 = 0.95 * H;
+  // 冠冕：四面向内弯的翼片，底部打亮
+  for (let i = 0; i < 4; i++) {
+    const n: V3 = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]][i] as V3;
+    const f: Frame = {o: [x, y0, z], u: [n[2], 0, -n[0]], v: [0, 1, 0], w: n};
+    for (let k = -4; k <= 4; k++) {
+      const u = k * 2.35;
+      const h = 13.5 * (1 - 0.05 * k * k * 0.55);
+      const m = edge([1, 0.96, 0.88], 3.6, 1, k);
+      w.g.tube([local(f, u, -3, 11.0), local(f, u, h * 0.55, 11.2), local(f, u * 0.93, h, 9.6)], 0.42, 4, m);
+    }
+    w.g.box(f, 0, 0.6, 10.6, 21, 1.4, 0.5, edge([1, 0.95, 0.85], 2.2, 0));
+  }
+};
+
+/** 汇丰总行：三跨吊架桁架 + 红白灯光 */
+const hsbc = (w: World, x: number, z: number): void => {
+  w.chunk('c:hsbc');
+  const W = 30;
+  const D = 17;
+  const H = 98;
+  block(w, x, z, W, D, 7, H * 0.72, tower(TOWER.HSBC, hex(0x8f9aa2), 23, H));
+  block(w, x - 4, z, W * 0.7, D, 7 + H * 0.72, H * 0.17, tower(TOWER.HSBC, hex(0x8f9aa2), 24, H));
+  block(w, x - 7, z, W * 0.36, D, 7 + H * 0.89, H * 0.1, tower(TOWER.HSBC, hex(0x8f9aa2), 25, H));
+  for (const s of [-1, 1]) {
+    const zf = z + s * (D / 2 + 0.7);
+    const st: Mat = {id: MAT.METAL, c: hex(0xb8bec4), seed: 3};
+    for (const px of [-12.4, -4.2, 4.2, 12.4]) w.g.box(WORLD, x + px, 44, zf, 1.0, 88, 0.9, st);
+    for (const [i, y] of [24, 41, 58, 73].entries()) {
+      const m = edge(i % 2 ? [1, 0.06, 0.05] : [0.95, 0.97, 1], 6.5, i % 2 ? 1 : 2, i);
+      for (const cx of [-8.3, 0, 8.3]) {
+        line(w.g, [x + cx - 8, y - 4.5, zf + s * 0.5], [x + cx, y + 3, zf + s * 0.5], 0.24, m);
+        line(w.g, [x + cx + 8, y - 4.5, zf + s * 0.5], [x + cx, y + 3, zf + s * 0.5], 0.24, m);
+      }
+      line(w.g, [x - 15, y + 3.2, zf + s * 0.5], [x + 15, y + 3.2, zf + s * 0.5], 0.2, m);
+    }
+  }
+  for (const px of [-12, 12]) w.g.box(WORLD, x + px, 3.5, z, 3, 7, D, {id: MAT.CONCRETE, c: hex(0x777d80), seed: 1});
+};
+
+/** 中环中心：八角星平面，彩虹灯带由着色器绘制 */
+const theCenter = (w: World, x: number, z: number): void => {
+  w.chunk('c:center');
+  const H = 178;
+  const pts: [number, number][] = [];
+  for (let i = 0; i < 16; i++) {
+    const a = -(i / 16) * Math.PI * 2;
+    const r = i % 2 ? 12.2 : 15.2;
+    pts.push([x + Math.cos(a) * r, z + Math.sin(a) * r]);
+  }
+  prism(w, pts, 0, pts.map(() => H), tower(TOWER.RAINBOW, hex(0x26303c), 77, H), tower(TOWER.PLAIN, hex(0x445060), 7, H));
+  const top: [number, number][] = pts.map(([a, b]) => [x + (a - x) * 0.55, z + (b - z) * 0.55]);
+  prism(w, top, H, top.map(() => H + 13), tower(TOWER.RAINBOW, hex(0x26303c), 77, H), tower(TOWER.PLAIN, hex(0x445060), 7, H));
+  line(w.g, [x, H + 13, z], [x, H + 42, z], 0.28, edge([1, 0.2, 0.3], 6, 1));
+  w.collide([x - 15, 0, z - 15], [x + 15, H, z + 15], 'tower');
+};
+
+/** 中环广场（湾仔）：三角平面 + 金字塔尖 + 光之时钟 */
+const centralPlaza = (w: World, x: number, z: number): void => {
+  w.chunk('c:plaza');
+  const H = 178;
+  const R = 19;
+  const pts: [number, number][] = [];
+  for (let i = 0; i < 3; i++) {
+    const a = -(i / 3) * Math.PI * 2 - Math.PI / 2;
+    for (const d of [0.2, -0.2]) pts.push([x + Math.cos(a + d) * R, z + Math.sin(a + d) * R]);
+  }
+  const gold = tower(TOWER.GOLD, hex(0xc8a468), 63, H);
+  prism(w, pts, 0, pts.map(() => H), gold, gold);
+  const mid: [number, number][] = pts.map(([a, b]) => [x + (a - x) * 0.72, z + (b - z) * 0.72]);
+  prism(w, mid, H, mid.map(() => H + 8), gold, gold);
+  // 塔尖：四层灯环
+  const apex: V3 = [x, H + 34, z];
+  for (let i = 0; i < 6; i += 2) {
+    const a = mid[i];
+    line(w.g, [a[0], H + 8, a[1]], apex, 0.4, edge([1, 0.62, 0.2], 4.5, 0));
+  }
+  const lv: V3[] = [[1, 0.1, 0.3], [1, 0.5, 0.05], [0.4, 0.1, 1], [0.05, 0.9, 0.5]];
+  lv.forEach((c, i) => line(w.g, [x, H + 34 + i * 7, z], [x, H + 40 + i * 7, z], 0.75, edge(c, 6, 1 + (i % 2))));
+  w.collide([x - R, 0, z - R], [x + R, H, z + R], 'tower');
+};
+
+/** 会展中心：海边一对展翼屋顶 */
+const conventionCentre = (w: World, x: number, z: number): void => {
+  w.chunk('c:cec');
+  const roof = tower(TOWER.PLAIN, hex(0xa9b6c2), 12, 40);
+  block(w, x, z + 8, 74, 30, 0, 13, tower(TOWER.OFFICE, hex(0xb9c8d6), 41, 30));
+  const wing = (dir: number, L: number, y: number, dz: number): void => {
+    const N = 10;
+    const M = 8;
+    const p = (i: number, j: number): V3 => {
+      const u = i / N;
+      const v = j / M - 0.5;
+      const lift = Math.sin(u * 1.75) * 11 * (1 - 0.25 * u) + 4 * u * u;
+      return [x + dir * u * L, y + lift - v * v * 9 * (1 - u * 0.4), z + dz + v * 36 * (1 - 0.35 * u)];
+    };
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < M; j++) {
+        const q = [p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)];
+        if (dir > 0) q.reverse();
+        w.g.quad(q[0], q[1], q[2], q[3], roof, [i * 4, j * 4, i * 4 + 4, j * 4 + 4]);
+        w.g.quad(q[3], q[2], q[1], q[0], roof, [i * 4, j * 4, i * 4 + 4, j * 4 + 4]);
+      }
+      line(w.g, p(i, 0), p(i + 1, 0), 0.22, edge([1, 0.8, 0.5], 6, 0));
+      line(w.g, p(i, M), p(i + 1, M), 0.18, edge([1, 0.8, 0.5], 4, 0));
+    }
+    for (let j = 0; j < M; j++) line(w.g, p(N, j), p(N, j + 1), 0.22, edge([0.3, 0.75, 1], 6, 2));
+  };
+  wing(-1, 46, 15, -2);
+  wing(1, 46, 15, -2);
+  wing(-1, 28, 23, 2);
+  wing(1, 28, 23, 2);
+  for (let i = -8; i <= 8; i++) line(w.g, [x + i * 4.3, 0.5, z - 7.6], [x + i * 4.3, 13.5, z - 7.6], 0.16, edge([1, 0.82, 0.56], 4, 0));
+};
+
+/** 海滨摩天轮（正对维港） */
+const wheel = (w: World, x: number, z: number, R: number): void => {
+  w.chunk('c:wheel');
+  const cy = R + 4.5;
+  const ring = (r: number, dz: number, m: Mat, n = 64): void => {
+    const pts: V3[] = [];
+    for (let i = 0; i <= n; i++) pts.push([x + Math.cos((i / n) * 6.28319) * r, cy + Math.sin((i / n) * 6.28319) * r, z + dz]);
+    w.g.tube(pts, 0.11, 4, m);
+  };
+  ring(R, 0.7, edge([1, 0.12, 0.45], 7, 1, 1));
+  ring(R, -0.7, edge([1, 0.12, 0.45], 7, 1, 1));
+  ring(R * 0.93, 0, edge([0.25, 0.55, 1], 5, 2, 2));
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * 6.28319;
+    line(w.g, [x, cy, z], [x + Math.cos(a) * R * 0.93, cy + Math.sin(a) * R * 0.93, z], 0.055, edge(i % 2 ? [0.4, 0.3, 1] : [1, 0.25, 0.6], 3.2, 3, i));
+    w.g.box(WORLD, x + Math.cos(a) * (R + 1.0), cy + Math.sin(a) * (R + 1.0) - 0.3, z, 1.0, 1.25, 1.1, {id: MAT.LAMP, c: hex(0xfff0d0), p0: 1.4});
+  }
+  for (const s of [-1, 1]) {
+    for (const k of [-1, 1]) w.g.cyl([x, cy, z + s * 1.4], [x + k * R * 0.52, 0, z + s * 4.2], 0.42, 8, {id: MAT.METAL, c: hex(0xc9d0d6), seed: 4});
+  }
+  w.collide([x - R - 1.6, 0, z - 4], [x + R + 1.6, cy + R + 1.6, z + 4], 'wheel');
+};
+
+/** 力宝中心式双塔：八角平面 + 外凸体块。3 点 01 秒底鼓从两塔之间侧身穿过 */
+const twins = (w: World, x: number, z: number, gap: number): void => {
+  w.chunk('c:twins');
+  for (const s of [-1, 1]) {
+    const R = 11;
+    const cx = x + s * (gap / 2 + R * 0.93);
+    const H = s > 0 ? 118 : 106;
+    const oct = (r: number): [number, number][] => Array.from({length: 8}, (_, i) => {
+      const a = -((i + 0.5) / 8) * Math.PI * 2;
+      return [cx + Math.cos(a) * r, z + Math.sin(a) * r];
+    });
+    const m = tower(TOWER.OFFICE, hex(0x7fa0b8), 30 + s, H);
+    const cap = tower(TOWER.PLAIN, hex(0x5a6a78), 30, H);
+    const p = oct(R);
+    prism(w, p, 0, p.map(() => H), m, cap);
+    // 外凸"树熊"体块只朝外侧与前后，避开穿越通道
+    for (const [y0, h] of [[22, 12], [48, 12], [74, 12]]) {
+      const q = oct(R * 1.0).map(([a, b]) => [cx + (a - cx) * 1.0 + s * 2.6, z + (b - z) * 1.12] as [number, number]);
+      prism(w, q, y0 + (s > 0 ? 6 : 0), q.map(() => y0 + h + (s > 0 ? 6 : 0)), m, cap);
+    }
+    // 迎着通道的棱线灯：穿过时拉成光轨
+    for (const i of [0, 1, 2, 3, 4, 5, 6, 7]) {
+      const c: V3 = s > 0 ? NEON.cyan : NEON.magenta;
+      line(w.g, [p[i][0], 0, p[i][1]], [p[i][0], H, p[i][1]], 0.12, edge(c, 8, 3, i));
+    }
+    for (let y = 12; y < H; y += 12) {
+      for (let i = 0; i < 8; i++) line(w.g, [p[i][0], y, p[i][1]], [p[(i + 1) % 8][0], y, p[(i + 1) % 8][1]], 0.07, edge(s > 0 ? NEON.cyan : NEON.magenta, 3.2, s > 0 ? 1 : 2, y));
+    }
+    w.collide([cx - R * 0.93, 0, z - R * 0.93], [cx + R * 0.93, H, z + R * 0.93], 'tower');
+  }
+};
+
+// ───────────────────────── 填充楼群 ─────────────────────────
+const TINTS = [0x8fa3b5, 0x7d8ea0, 0xa7adb2, 0x6f8797, 0x9a8f86, 0x8796a8, 0xb0a698].map(hex);
+const LEDS: V3[] = [NEON.cyan, NEON.magenta, NEON.blue, NEON.violet, NEON.amber, NEON.teal, NEON.red, NEON.pink];
+
+const reserved: [number, number, number, number][] = [];
+const free = (x: number, z: number, sx: number, sz: number): boolean =>
+  reserved.every(([a, b, c, d]) => x + sx / 2 < a || x - sx / 2 > b || z + sz / 2 < c || z - sz / 2 > d);
+
+const generic = (w: World, rng: Rng, x: number, z: number, sx: number, sz: number, h: number, near: boolean): void => {
+  const r = rng.f();
+  const style = r < 0.52 ? TOWER.OFFICE : r < 0.72 ? TOWER.HOME : r < 0.8 ? TOWER.GRID : r < 0.88 ? TOWER.FINS : r < 0.94 ? TOWER.ROUND : TOWER.MEDIA;
+  const seed = rng.range(1, 90);
+  const m = tower(style, rng.pick(TINTS), seed, h);
+  const pod = rng.range(7, 13);
+  block(w, x, z, sx + 3, sz + 3, 0, pod, tower(TOWER.OFFICE, rng.pick(TINTS), seed + 3, pod));
+  const cut = rng.chance(0.45) ? rng.range(0.7, 0.9) : 1;
+  block(w, x, z, sx, sz, pod, (h - pod) * cut, m);
+  if (cut < 1) block(w, x, z, sx * 0.72, sz * 0.72, pod + (h - pod) * cut, (h - pod) * (1 - cut), {...m, seed: seed + 1});
+  // 天台机房与航空障碍灯
+  block(w, x + rng.range(-0.15, 0.15) * sx, z, sx * 0.4, sz * 0.4, h, rng.range(2, 6), tower(TOWER.PLAIN, hex(0x5b646c), seed, h), null);
+  if (h > 95) line(w.g, [x, h, z], [x, h + rng.range(8, 24), z], 0.16, edge([1, 0.05, 0.03], 5, 0, seed));
+  if (near && rng.chance(0.62)) {
+    const c = rng.pick(LEDS);
+    const mode = rng.int(1, 3);
+    const o = 0.12;
+    for (const a of [-1, 1]) for (const b of [-1, 1]) line(w.g, [x + a * (sx / 2 + o), pod, z + b * (sz / 2 + o)], [x + a * (sx / 2 + o), pod + (h - pod) * cut, z + b * (sz / 2 + o)], 0.13, edge(c, 6.5, mode, seed));
+    if (rng.chance(0.6)) {
+      const y = pod + (h - pod) * cut;
+      const q: V3[] = [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(([a, b]) => [x + a * (sx / 2 + o), y, z + b * (sz / 2 + o)] as V3);
+      for (let i = 0; i < 4; i++) line(w.g, q[i], q[i + 1], 0.15, edge(c, 7, mode, seed));
+    }
+  }
+};
+
+const ledSign = (w: World, text: string, c: V3, n: V3, ww: number, hh: number, col: V3, vertical: boolean, group: number): void => {
+  const chars = [...text];
+  const em = vertical ? Math.min(ww * 0.86, (hh * 0.92) / chars.length) : Math.min(hh * 0.8, (ww * 0.92) / chars.length);
+  const items = chars.map((ch, i) => {
+    const k = i - (chars.length - 1) / 2;
+    return {cell: w.atlas.char('hei', ch), x: vertical ? 0 : k * em * 1.06, y: vertical ? -k * em * 1.06 : 0, em};
+  });
+  w.sign({c, n, w: ww, h: hh, d: 0.5, style: SIGN_STYLE.LED, items, col, border: col, panel: [0.015, 0.018, 0.03], two: false, group, gain: 1.15, on: T.central, hero: true});
+};
+
+/** 天星小轮：双头船，墨绿船身白色上层，两排暖黄舷窗。局部坐标船头朝 -Z，长约 30m */
+export const starFerry = (w: World, key: string): void => {
+  w.chunk(key);
+  const L = 30;
+  const N = 14;
+  const hull = {id: MAT.PAINT, c: hex(0x14553a), seed: 2};
+  const white = {id: MAT.PAINT, c: hex(0xe9ebe4), seed: 5};
+  const deck: Mat = {id: MAT.CONCRETE, c: hex(0x3d5a4c), seed: 9};
+  const half = (u: number): number => 3.9 * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(u), 3.2)), 0.62) + 0.12;
+  const secs: V3[][] = [];
+  for (let i = 0; i <= N; i++) {
+    const u = (i / N) * 2 - 1;
+    const hw = half(u);
+    const sheer = 0.55 * u * u;
+    const z = (u * L) / 2;
+    const r: [number, number][] = [[hw * 0.55, -0.4], [hw * 0.92, 0.5], [hw, 1.5 + sheer], [hw * 0.98, 1.75 + sheer]];
+    secs.push([...r.map(([x, y]) => [x, y, z] as V3), ...r.slice().reverse().map(([x, y]) => [-x, y, z] as V3)]);
+  }
+  w.g.loft(secs, (i, k) => (k === 2 || k === 4 ? white : k === 3 ? deck : hull));
+  // 两层客舱
+  for (const [y0, h, len, inset, lit] of [[1.9, 2.1, 23.5, 0.35, 1.25], [4.1, 2.0, 20.5, 0.55, 1.4]] as number[][]) {
+    const hw = 3.75 - inset;
+    w.g.box(WORLD, 0, y0 + 0.32, 0, hw * 2, 0.64, len, white, SKIP.V0);
+    w.g.box(WORLD, 0, y0 + h, 0, hw * 2 + 0.5, 0.16, len + 1.6, white);
+    for (const s of [-1, 1]) {
+      const x = s * hw;
+      const a: V3 = [x, y0 + 0.64, s > 0 ? len / 2 : -len / 2];
+      const b: V3 = [x, y0 + 0.64, s > 0 ? -len / 2 : len / 2];
+      w.g.quad(a, b, [x, y0 + h - 0.08, b[2]], [x, y0 + h - 0.08, a[2]], {id: MAT.BUSWIN, c: hex(0xffd9a0), seed: y0 + s, p0: lit, p1: 0}, [0, 0, len, h - 0.72], [s, 0, 0]);
+      for (let z = -len / 2; z <= len / 2 + 0.01; z += len / 12) w.g.box(WORLD, x + s * 0.03, y0 + h / 2 + 0.3, z, 0.12, h - 0.6, 0.12, white);
+      const zz = s * (len / 2);
+      w.g.quad([-hw * s, y0 + 0.64, zz], [hw * s, y0 + 0.64, zz], [hw * s, y0 + h - 0.08, zz], [-hw * s, y0 + h - 0.08, zz], {id: MAT.BUSWIN, c: hex(0xffd9a0), seed: 40 + y0, p0: lit * 0.9, p1: 3}, [0, 0, hw * 2, h - 0.72], [0, 0, s]);
+    }
+  }
+  // 驾驶室、烟囱、桅杆
+  for (const s of [-1, 1]) {
+    w.g.box(WORLD, 0, 7.05, s * 7.2, 2.6, 1.75, 2.4, white);
+    w.g.box(WORLD, 0, 7.35, s * 7.2, 2.66, 0.75, 2.46, {id: MAT.GLASS, c: hex(0x1a2226), seed: 3});
+    w.g.cyl([0, 7.9, s * 5.4], [0, 11.2, s * 5.4], 0.06, 6, {id: MAT.METAL, c: hex(0xb9bec2), seed: 1});
+    w.g.box(WORLD, 0, 11.2, s * 5.4, 0.2, 0.2, 0.2, {id: MAT.LAMP, c: hex(0xfff4e0), p0: 14});
+  }
+  w.g.cyl([0, 6.2, 0], [0, 9.4, 0], 0.95, 14, {id: MAT.PAINT, c: hex(0x1a1c1e), seed: 1}, true);
+  w.g.cyl([0, 7.4, 0], [0, 8.5, 0], 0.98, 14, white);
+  for (const s of [-1, 1]) {
+    for (let z = -10; z <= 10; z += 2.2) w.g.box(WORLD, s * 3.55, 3.86, z, 0.14, 0.1, 0.5, {id: MAT.LAMP, c: hex(0xffe2ae), p0: 8});
+    line(w.g, [s * 3.9, 6.3, -11], [s * 3.9, 6.3, 11], 0.05, edge([1, 0.72, 0.36], 6, 0));
+  }
+};
+
+/** 红帆船：三面撑条式中式硬帆，船身暖灯。局部坐标船头朝 -X */
+export const junk = (w: World, key: string): void => {
+  w.chunk(key);
+  const L = 26;
+  const N = 16;
+  const wood: Mat = {id: MAT.BAMBOO, c: hex(0x6b3f22), seed: 3, p0: 1};
+  const secs: V3[][] = [];
+  for (let i = 0; i <= N; i++) {
+    const u = i / N;
+    const x = mix(-L / 2, L / 2, u);
+    const hw = 3.4 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.12 + u * 0.95)), 0.55) * (0.62 + 0.38 * Math.sin(u * 2.2 + 0.5)) + 0.1;
+    const sheer = 3.0 * Math.pow(Math.abs(u - 0.42) / 0.58, 2.4) * (u > 0.42 ? 1.25 : 0.95);
+    const r: [number, number][] = [[hw * 0.4, -0.6], [hw * 0.86, 0.6], [hw, 2.0 + sheer], [hw * 0.94, 2.55 + sheer]];
+    secs.push([...r.map(([z, y]) => [x, y, -z] as V3), ...r.slice().reverse().map(([z, y]) => [x, y, z] as V3)]);
+  }
+  w.g.loft(secs, () => wood);
+  w.g.box(WORLD, 7.6, 5.6, 0, 6.2, 2.1, 4.4, wood);
+  for (const s of [-1, 1]) {
+    const z = s * 2.22;
+    const a: V3 = [s > 0 ? 4.8 : 10.4, 5.2, z];
+    const b: V3 = [s > 0 ? 10.4 : 4.8, 5.2, z];
+    w.g.quad(a, b, [b[0], 6.3, z], [a[0], 6.3, z], {id: MAT.BUSWIN, c: hex(0xffb866), seed: 61 + s, p0: 1.5, p1: 0}, [0, 0, 5.6, 1.1], [0, 0, s]);
+    const pts: V3[] = [];
+    for (let i = 0; i <= N; i++) pts.push([secs[i][3][0], secs[i][3][1] + 0.35, s * Math.abs(secs[i][3][2]) * 1.02]);
+    w.g.tube(pts, 0.07, 4, edge([1, 0.5, 0.16], 7, 0));
+  }
+  // 帆：每片由撑竿分成若干幅，幅面微鼓；下方射灯让帆底更亮（着色器按 uv 处理）
+  const sail = (mx: number, yb: number, h: number, wb: number, wt: number, rake: number): void => {
+    w.g.cyl([mx, 1.6, 0], [mx + rake * 0.5, yb + h + 1.4, 0], 0.19, 8, wood, true, 0.09);
+    const P = 7;
+    const C = 6;
+    const pt = (i: number, j: number, k: number): V3 => {
+      const v = (i + j) / P;
+      const u = k / C;
+      const lead = -wb * 0.30 + rake * v * 0.6;
+      const trail = mix(wb * 0.72, wt * 0.42 + rake * 0.6, Math.pow(v, 1.5)) + Math.sin(v * Math.PI) * wb * 0.10;
+      const belly = Math.sin(j * Math.PI) * 0.35 + Math.sin(u * Math.PI) * 0.8;
+      const y = yb + h * (v + (u - 0.3) * 0.16 * v + 0.03 * Math.sin(u * 3));
+      return [mx + mix(lead, trail, u), y, -belly];
+    };
+    const S = 3;
+    for (let i = 0; i < P; i++) {
+      for (let k = 0; k < C; k++) {
+        for (let j = 0; j < S; j++) {
+          const a = pt(i, j / S, k);
+          const b = pt(i, j / S, k + 1);
+          const c = pt(i, (j + 1) / S, k + 1);
+          const d = pt(i, (j + 1) / S, k);
+          const m: Mat = {id: MAT.SAIL, c: [0.72, 0.045, 0.03], seed: mx, p0: P, p1: h};
+          const uv: [number, number, number, number] = [k / C, (i + j / S) / P, (k + 1) / C, (i + (j + 1) / S) / P];
+          w.g.quad(b, a, d, c, m, [uv[2], uv[1], uv[0], uv[3]]);
+          w.g.quad(a, b, c, d, m, uv);
+        }
+      }
+      const pts: V3[] = [];
+      for (let k = 0; k <= C; k++) pts.push(add(pt(i, 0, k), [0, 0, -0.06]));
+      w.g.tube(pts, 0.075, 5, {id: MAT.BAMBOO, c: hex(0x5a3a22), seed: i});
+    }
+  };
+  sail(-8.2, 4.4, 11.5, 6.2, 3.2, -1.6);
+  sail(-0.6, 4.6, 18.5, 9.4, 4.6, 0.4);
+  sail(8.6, 8.6, 9.5, 5.4, 2.8, 1.5);
+};
+
+/** 太平山轮廓 */
+const peak = (w: World): void => {
+  w.chunk('h:peak');
+  const nx = 90;
+  const nz = 14;
+  const H = (x: number, z: number): number => {
+    const ridge = 205 * Math.exp(-(((x + 120) / 210) ** 2)) + 170 * Math.exp(-(((x - 210) / 190) ** 2)) + 120 * Math.exp(-(((x + 470) / 190) ** 2)) + 128 * Math.exp(-(((x - 560) / 210) ** 2));
+    const rise = Math.min(1, Math.max(0, (z - 40) / 330));
+    const n = Math.sin(x * 0.021 + 1.3) * 9 + Math.sin(x * 0.047 + z * 0.02) * 6 + Math.sin(x * 0.11 + z * 0.05) * 2.4;
+    return ridge * (rise * rise * (3 - 2 * rise)) + n * rise;
+  };
+  const m: Mat = {id: MAT.TOWER, c: hex(0x1d2a2a), seed: 5, p0: 12, p1: 200};
+  const X = (i: number): number => -900 + (i / nx) * 1800;
+  const Z = (j: number): number => 40 + (j / nz) * 400;
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < nz; j++) {
+      const p = (a: number, b: number): V3 => [X(a), H(X(a), Z(b)), Z(b)];
+      const a = p(i, j);
+      const b = p(i + 1, j);
+      const c = p(i + 1, j + 1);
+      const d = p(i, j + 1);
+      w.g.quad(d, c, b, a, m, [a[0], a[2], b[0], c[2]]);
+    }
+  }
+  // 山顶广场的碗形剪影
+  const tx = -128;
+  const tz = 372;
+  const ty = H(tx, tz) - 2;
+  for (const [dy, r, h] of [[0, 9, 12], [12, 16, 5]]) block(w, tx, tz, r * 1.5, r, ty + dy, h, tower(TOWER.OFFICE, hex(0xb7c4cf), 71, 20), null);
+};
+export const terrain = (x: number, z: number): number => {
+  const ridge = 205 * Math.exp(-(((x + 120) / 210) ** 2)) + 170 * Math.exp(-(((x - 210) / 190) ** 2)) + 120 * Math.exp(-(((x + 470) / 190) ** 2)) + 128 * Math.exp(-(((x - 560) / 210) ** 2));
+  const rise = Math.min(1, Math.max(0, (z - 40) / 330));
+  return ridge * (rise * rise * (3 - 2 * rise));
+};
+
+export const buildCentral = (w: World): void => {
+  const rng = new Rng(19970701);
+  reserved.length = 0;
+  const R = (x0: number, x1: number, z0: number, z1: number): void => { reserved.push([x0, x1, z0, z1]); };
+
+  twins(w, 14, -200, 9.2);
+  R(-14, 42, -218, -182);
+  bankOfChina(w, 62, -246); R(44, 80, -264, -228);
+  hsbc(w, -36, -240); R(-54, -18, -252, -228);
+  ifc(w, -96, -296); R(-116, -76, -316, -276);
+  theCenter(w, -176, -262); R(-195, -157, -281, -243);
+  centralPlaza(w, 206, -262); R(184, 228, -286, -240);
+  conventionCentre(w, 150, -326); R(98, 202, -345, -300);
+  wheel(w, -34, -326, 18); R(-56, -10, -336, -314);
+
+  // 长江中心（光点网格）、怡和大厦（圆窗）、国金一期、渣打一类
+  w.chunk('c:marks');
+  const mark = (x: number, z: number, sx: number, sz: number, h: number, style: number, c: V3, seed: number): void => {
+    block(w, x, z, sx, sz, 0, h, tower(style, c, seed, h));
+    block(w, x, z, sx * 0.5, sz * 0.5, h, 4, tower(TOWER.PLAIN, hex(0x56606a), seed, h), null);
+    R(x - sx / 2 - 2, x + sx / 2 + 2, z - sz / 2 - 2, z + sz / 2 + 2);
+  };
+  mark(100, -226, 26, 26, 162, TOWER.GRID, hex(0x8d99a4), 14);
+  mark(-62, -292, 21, 21, 104, TOWER.ROUND, hex(0xc9ccd0), 15);
+  mark(-134, -300, 22, 22, 122, TOWER.FINS, hex(0xbccad6), 16);
+  mark(-8, -262, 15, 15, 112, TOWER.OFFICE, hex(0x9fb0be), 17);
+  // 镜头两侧的峡谷：近处做得更密，LED 巨幕贴脸掠过
+  mark(-36, -138, 24, 22, 96, TOWER.HOME, hex(0xa89c8b), 18);
+  mark(36, -146, 26, 24, 116, TOWER.OFFICE, hex(0x7d93a8), 19);
+  mark(-30, -172, 25, 24, 134, TOWER.MEDIA, hex(0x59687a), 20);
+  mark(48, -178, 20, 18, 92, TOWER.FINS, hex(0xa8b6c4), 21);
+  mark(42, -290, 22, 22, 88, TOWER.OFFICE, hex(0x8fa6b8), 22);
+  mark(-150, -210, 24, 24, 118, TOWER.OFFICE, hex(0x7f95a8), 26);
+  mark(138, -222, 22, 22, 128, TOWER.FINS, hex(0x9db0c0), 27);
+  R(-19, 32, -345, -125); // 飞行通道
+
+  // 街区网格填充：岸线一排矮、往里渐高，靠近中环更密
+  const rows = [-316, -288, -260, -232, -204, -176, -148];
+  let k = 0;
+  for (const z of rows) {
+    for (let x = -560; x <= 560; x += rng.range(21, 31)) {
+      const sx = rng.range(14, 23);
+      const sz = rng.range(14, 21);
+      const cx = x + rng.range(-3, 3);
+      const cz = z + rng.range(-3, 3);
+      if (!free(cx, cz, sx + 4, sz + 4)) continue;
+      if (rng.chance(0.08)) continue;
+      const env = 50 + 62 * Math.exp(-((cx / 200) ** 2)) + 26 * Math.exp(-(((cx + 330) / 120) ** 2)) + 30 * Math.exp(-(((cx - 330) / 130) ** 2));
+      const h = Math.max(30, env * rng.range(0.62, 1.32) * (z < -310 ? 0.62 : 1));
+      w.chunk(`c:${Math.floor(cx / 140)}`);
+      generic(w, rng, cx, cz, sx, sz, h, Math.abs(cx) < 260);
+      k++;
+    }
+  }
+  // 半山住宅：沿山势爬升的铅笔楼
+  for (let i = 0; i < 210; i++) {
+    const x = rng.range(-560, 560);
+    const z = rng.range(46, 235);
+    const y0 = terrain(x, z) - 6;
+    const h = rng.range(46, 88);
+    const s = rng.range(9, 14);
+    w.chunk(`h:${Math.floor(x / 280)}`);
+    block(w, x, z, s, s * rng.range(0.8, 1.3), y0, h, tower(TOWER.HOME, rng.pick(TINTS), rng.range(1, 90), h), null);
+  }
+  peak(w);
+  kowloon(w);
+
+  // —— 楼体巨幕（LED 点阵字，沿用同一张字形 SDF） ——
+  w.chunk('c:led');
+  ledSign(w, '香港', [-30 + 12.5 + 0.4, 62, -172], [1, 0, 0], 13, 30, NEON.red, true, 1);
+  ledSign(w, '維多利亞', [36 - 13 - 0.4, 60, -146], [-1, 0, 0], 11, 46, NEON.cyan, true, 2);
+  ledSign(w, '中環', [-8, 74, -262 - 7.9], [0, 0, -1], 11, 24, NEON.amber, true, 1);
+  ledSign(w, '海港', [42, 58, -290 - 11.4], [0, 0, -1], 14, 30, NEON.magenta, true, 2);
+
+  // —— 海滨：堤岸、码头、路灯 ——
+  w.chunk('c:shore');
+  const con: Mat = {id: MAT.TOWER, c: hex(0x7c868c), seed: 3, p0: TOWER.PLAIN, p1: 4};
+  w.g.box(WORLD, 0, 1.0, SHORE + 1.2, 1240, 2.0, 2.4, con, SKIP.V0);
+  for (let x = -420; x <= 420; x += 14) {
+    if (Math.abs(x - 4) < 9) continue;
+    w.g.cyl([x, 2, SHORE + 1.8], [x, 6.6, SHORE + 1.8], 0.07, 5, {id: MAT.METAL, c: hex(0x8a9298), seed: x});
+    w.g.box(WORLD, x, 6.7, SHORE + 1.8, 0.42, 0.42, 0.42, {id: MAT.LAMP, c: hex(0xffd9a0), p0: 15});
+  }
+  for (const [x, sx] of [[-64, 22], [34, 20], [62, 20]] as [number, number][]) {
+    const z = SHORE - 9;
+    block(w, x, z, sx, 20, 0, 5.2, tower(TOWER.BOAT, hex(0xd9d2c0), x, 6));
+    w.g.box(WORLD, x, 6.0, z, sx + 2, 0.5, 22, tower(TOWER.PLAIN, hex(0x2f6a55), 2, 6));
+    w.g.box(WORLD, x, 7.2, z, sx * 0.5, 1.9, 11, tower(TOWER.BOAT, hex(0xd9d2c0), x + 5, 6));
+    for (const s of [-1, 1]) line(w.g, [x + s * (sx / 2 + 0.8), 5.8, z - 11], [x + s * (sx / 2 + 0.8), 5.8, z + 11], 0.1, edge([1, 0.74, 0.4], 6, 0));
+    line(w.g, [x - sx / 2 - 0.8, 5.8, z - 11], [x + sx / 2 + 0.8, 5.8, z - 11], 0.1, edge([1, 0.74, 0.4], 6, 0));
+  }
+  void k;
+};
+
+/** 对岸九龙：只在俯冲出海的一秒里作为远景灯火出现 */
+const kowloon = (w: World): void => {
+  const rng = new Rng(852);
+  w.chunk('k:0');
+  for (let i = 0; i < 96; i++) {
+    const x = -1000 + i * 21 + rng.range(-6, 6);
+    const h = rng.range(26, 78) * (1 + 0.7 * Math.exp(-(((x - 60) / 240) ** 2)));
+    block(w, x, -1560 - rng.range(0, 90), rng.range(13, 22), 16, 0, h, tower(rng.chance(0.6) ? TOWER.HOME : TOWER.OFFICE, rng.pick(TINTS), rng.range(1, 90), h), null);
+  }
+  block(w, 210, -1580, 34, 34, 0, 280, tower(TOWER.FINS, hex(0xb9c9d8), 44, 280), null);
+  w.g.box(WORLD, 0, 1, -1530, 2400, 2, 3, tower(TOWER.PLAIN, hex(0x707a80), 2, 4), SKIP.V0);
+};
+
+/** 海上的船：pos 为 T.finale 时刻的位置，之后按匀速推算 */
+export interface Boat {key: string; pos: V3; vel: V3; yaw: number; bob: number}
+export const BOATS: Boat[] = [
+  {key: 'w:ferry', pos: [-22.5, 0, -413], vel: [0, 0, -4.5], yaw: 0, bob: 1.0},
+  {key: 'w:ferry', pos: [96, 0, -612], vel: [-5, 0, 0], yaw: Math.PI / 2, bob: 0.7},
+  {key: 'w:junk', pos: [21, 0, -1012], vel: [-1.2, 0, 0], yaw: 0.16, bob: 0.4},
+];
+export const boatAt = (b: Boat, t: number): V3 => {
+  const x = t - T.finale;
+  return [b.pos[0] + b.vel[0] * x, b.bob * 0.09 * Math.sin(t * 1.7 + b.pos[0]), b.pos[2] + b.vel[2] * x];
+};
+export const buildBoats = (w: World): void => {
+  starFerry(w, 'w:ferry');
+  junk(w, 'w:junk');
+};

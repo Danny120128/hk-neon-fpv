@@ -58,6 +58,9 @@ export const BPM = beats.bpm;
 const KICKS = beats.hits.filter((h) => h.low > 0.3 && h.strength > 0.28);
 const CLAPS = beats.hits.filter((h) => h.high > 0.3 && h.strength > 0.2 && h.t > 2);
 
+/** 每次底鼓的触发时刻，供追光灯计算"距上一次重拍多久" */
+export const KICK_TIMES: number[] = KICKS.map((h) => (h.frame - SHUTTER / 2) / FPS);
+
 const env = (hits: Hit[], t: number, decay: number, key: 'low' | 'high' | 'strength'): number => {
   let e = 0;
   for (const h of hits) {

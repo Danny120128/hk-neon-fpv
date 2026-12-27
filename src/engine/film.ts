@@ -1,0 +1,448 @@
+import * as THREE from 'three';
+import {cameraAt, cityTime} from '../film/path';
+import {SignBoard, ambientGain} from '../film/signs';
+import {BPM, FPS, KICK_TIMES, SHUTTER, T, clap, downbeat, kick, samplesForFrame} from '../film/timeline';
+import {BEAMS, SHELLS, buildStars, fireGlow} from '../film/show';
+import {WAVE_ORIGIN, dropletAt, waveUniform} from '../film/wave';
+import {BEAM_FRAG, BEAM_VERT, FIREWORK_FRAG, FIREWORK_VERT} from '../glsl/air';
+import {COMPOSITE_FRAG, FULLSCREEN_VERT, MIRROR_SKY_FRAG} from '../glsl/composite';
+import {ACCUM_FRAG, DOWN_FRAG, FINAL_FRAG, STREAK_FRAG, UP_FRAG} from '../glsl/post';
+import {RAIN_FRAG, RAIN_VERT, SPLASH_FRAG, SPLASH_VERT} from '../glsl/rain';
+import {BOATS, boatAt} from '../world/central';
+import {LightVolume, VOL, volumeUniforms} from '../world/lightVolume';
+import {clamp, keyed, smooth} from '../world/math';
+import {Rng} from '../world/rng';
+import {CityScene} from './city';
+import {Culler, Pass, Uniforms, dataTex, halton, target, viewProj} from './gl';
+import {makeNoise} from './noise';
+
+export interface FilmOptions {
+  width: number;
+  height: number;
+  /** 常规速度的子帧数 */
+  base: number;
+  /** 高速/爆点的子帧数 */
+  max: number;
+  /** 镜面反射缓冲相对输出高度的比例 */
+  mirrorScale?: number;
+}
+export interface FrameStats {
+  frame: number;
+  samples: number;
+  mean: number;
+  max: number;
+}
+
+const DROP_BAND = {rain: 12000, splash: 900};
+
+export class Film {
+  readonly r: THREE.WebGLRenderer;
+  private w: number;
+  private h: number;
+  private opt: Required<FilmOptions>;
+  private u: Uniforms;
+  private city: CityScene;
+  private volume: LightVolume;
+  private board: SignBoard;
+  private volTex: THREE.Data3DTexture[];
+  private signTex: THREE.DataTexture;
+  private signData: Float32Array;
+  private culler = new Culler();
+  private cam = new THREE.Camera();
+  private rtMir: THREE.WebGLRenderTarget;
+  private rtG: THREE.WebGLRenderTarget;
+  private rtComp: THREE.WebGLRenderTarget;
+  private rtAcc: THREE.WebGLRenderTarget;
+  private rtOut: THREE.WebGLRenderTarget;
+  private down: THREE.WebGLRenderTarget[] = [];
+  private up: THREE.WebGLRenderTarget[] = [];
+  private streak: THREE.WebGLRenderTarget[] = [];
+  private pSky: Pass;
+  private pComp: Pass;
+  private pAcc: Pass;
+  private pDown: Pass;
+  private pUp: Pass;
+  private pStreak: Pass;
+  private pFinal: Pass;
+  private rain: THREE.Scene;
+  private splash: THREE.Scene;
+  private beams: THREE.Scene;
+  private fire: THREE.Scene;
+  private vp = new THREE.Matrix4();
+  private vpSub = [new THREE.Matrix4(), new THREE.Matrix4()];
+
+  constructor(canvas: HTMLCanvasElement | OffscreenCanvas, opt: FilmOptions) {
+    this.opt = {mirrorScale: 0.62, ...opt};
+    this.w = opt.width;
+    this.h = opt.height;
+    const r = new THREE.WebGLRenderer({canvas, antialias: false, alpha: false, depth: false, stencil: false, preserveDrawingBuffer: true, powerPreference: 'high-performance'});
+    this.r = r;
+    r.setPixelRatio(1);
+    r.setSize(this.w, this.h, false);
+    r.autoClear = false;
+    r.debug.onShaderError = (gl, prog, vs, fs) => {
+      const src = (s: WebGLShader): string => {
+        const log = gl.getShaderInfoLog(s) ?? '';
+        const lines = (gl.getShaderSource(s) ?? '').split('\n');
+        const m = /ERROR: \d+:(\d+)/.exec(log);
+        const n = m ? Number(m[1]) : 0;
+        return m ? `${log}\n${lines.slice(Math.max(0, n - 4), n + 3).map((l, i) => `${Math.max(0, n - 4) + i + 1}: ${l}`).join('\n')}` : '';
+      };
+      throw new Error(`着色器编译失败\n${gl.getProgramInfoLog(prog) ?? ''}\n${src(vs)}\n${src(fs)}`);
+    };
+    const gl = r.getContext() as WebGL2RenderingContext;
+    for (const e of ['EXT_color_buffer_float', 'EXT_float_blend', 'OES_texture_float_linear']) {
+      if (!gl.getExtension(e)) throw new Error(`当前 WebGL 环境缺少 ${e}`);
+    }
+
+    const vu = volumeUniforms();
+    const v3 = (a: number[]): THREE.Vector3 => new THREE.Vector3(a[0], a[1], a[2]);
+    this.u = {
+      uNoise: {value: makeNoise()},
+      uTime: {value: 0}, uSub: {value: 0}, uEye: {value: new THREE.Vector3()},
+      uVP: {value: new THREE.Matrix4()}, uInvVP: {value: new THREE.Matrix4()}, uVPmir: {value: new THREE.Matrix4()},
+      uPix: {value: 0.001}, uRes: {value: new THREE.Vector2(this.w, this.h)}, uPxScale: {value: this.h / 1080},
+      uMir: {value: null}, uMirPix: {value: 0.001}, uMirror: {value: 0},
+      uVr: {value: null}, uVg: {value: null}, uVb: {value: null}, uVf: {value: null},
+      uAMin: {value: v3(vu.aMin)}, uASize: {value: v3(vu.aSize)}, uAN: {value: v3(vu.aN)},
+      uSMin: {value: v3(vu.sMin)}, uSSize: {value: v3(vu.sSize)}, uSN: {value: v3(vu.sN)}, uSOx: {value: vu.sOx},
+      uVolDim: {value: new THREE.Vector3(VOL.w, VOL.h, VOL.d)},
+      uAmb: {value: new THREE.Vector3()}, uLightGain: {value: 1}, uKick: {value: 0}, uBeat: {value: 0},
+      uWave: {value: new THREE.Vector4(...WAVE_ORIGIN, -1)}, uWaveSoft: {value: 0.05}, uImpact: {value: -1},
+      uAtlas: {value: null}, uSignTex: {value: null},
+      uSky: {value: new THREE.Vector4(1, 1, 0, 0)},
+      tC: {value: null}, tG: {value: null},
+      uDraw: {value: 1}, uBoil: {value: 0}, uInk: {value: -1}, uDrop: {value: new THREE.Vector4(0, 0, 0, 0)},
+      uFogA: {value: new THREE.Vector4(0.02, 0.0005, 0.006, 1)}, uFogCol: {value: new THREE.Vector3()}, uFogB: {value: new THREE.Vector4()}, uShell: {value: 0}, uPaper: {value: 1},
+      uVP0: {value: this.vpSub[0]}, uVP1: {value: this.vpSub[1]}, uT: {value: new THREE.Vector3()}, uT0: {value: T.drop},
+      uPulse: {value: new THREE.Vector4()}, uIgn: {value: new THREE.Vector4(-7, 20, -60, 0)}, uSince: {value: 9},
+      uBoatA: {value: new THREE.Vector4()}, uBoatB: {value: new THREE.Vector4()}, uBeams: {value: 0},
+      uShellP: {value: SHELLS.map((x) => new THREE.Vector4(...x.p, x.t))}, uShellC: {value: SHELLS.map((x) => new THREE.Vector4(...x.col, x.r))},
+      uBoxC: {value: new THREE.Vector3()}, uBox: {value: new THREE.Vector3(34, 20, 34)}, uWind: {value: new THREE.Vector3(0.9, -9.2, 0.7)}, uRainGain: {value: 1},
+    };
+
+    this.city = new CityScene(this.u);
+    this.u.uAtlas.value = this.city.atlas;
+    this.volume = new LightVolume(this.city.world);
+    this.board = new SignBoard(this.city.world.signs);
+    const {r: vr, g: vg, b: vb, f: vf} = this.volume;
+    this.volTex = [vr, vg, vb, vf].map((d) => {
+      const t = new THREE.Data3DTexture(d as Float32Array<ArrayBuffer>, VOL.w, VOL.h, VOL.d);
+      t.format = THREE.RGBAFormat;
+      t.type = THREE.FloatType;
+      t.minFilter = t.magFilter = THREE.LinearFilter;
+      t.wrapS = t.wrapT = t.wrapR = THREE.ClampToEdgeWrapping;
+      t.unpackAlignment = 1;
+      t.needsUpdate = true;
+      return t;
+    });
+    [this.u.uVr.value, this.u.uVg.value, this.u.uVb.value, this.u.uVf.value] = this.volTex;
+    this.signData = new Float32Array(this.city.world.signs.length);
+    this.signTex = dataTex(this.signData, this.signData.length, 1, THREE.RedFormat, THREE.FloatType, false);
+    this.u.uSignTex.value = this.signTex;
+
+    // 渲染目标
+    const mh = this.h * this.opt.mirrorScale;
+    this.rtMir = target(mh * (this.w / this.h), mh, {depth: true});
+    this.rtG = target(this.w, this.h, {depth: true, count: 2, linear: false});
+    this.rtG.textures[1].type = THREE.FloatType;
+    this.rtComp = target(this.w, this.h, {count: 2, linear: false});
+    this.rtAcc = target(this.w, this.h, {count: 2, type: THREE.FloatType});
+    this.rtOut = target(this.w, this.h, {type: THREE.UnsignedByteType, linear: false});
+    let bw = this.w;
+    let bh = this.h;
+    // 层数随分辨率增加，光晕的画面占比保持不变
+    const levels = Math.max(4, Math.round(Math.log2(this.h / 1080)) + 7);
+    for (let i = 0; i < levels; i++) {
+      bw /= 2;
+      bh /= 2;
+      this.down.push(target(bw, bh));
+      this.up.push(target(bw, bh));
+    }
+    for (let i = 0; i < 3; i++) this.streak.push(target(this.w / 4, this.h / 4));
+
+    this.pSky = new Pass(FULLSCREEN_VERT, MIRROR_SKY_FRAG, this.u);
+    this.pComp = new Pass(FULLSCREEN_VERT, COMPOSITE_FRAG, this.u);
+    this.pAcc = new Pass(FULLSCREEN_VERT, ACCUM_FRAG, {tA: {value: null}, tB: {value: null}, uWeight: {value: 1}}, THREE.CustomBlending);
+    this.pDown = new Pass(FULLSCREEN_VERT, DOWN_FRAG, {tA: {value: null}, uTexel: {value: new THREE.Vector2()}, uFirst: {value: 0}, uThresh: {value: 1}});
+    this.pUp = new Pass(FULLSCREEN_VERT, UP_FRAG, {tA: {value: null}, tB: {value: null}, uTexel: {value: new THREE.Vector2()}, uMix: {value: 1}, uTint: {value: new THREE.Vector3(1, 1, 1)}});
+    this.pStreak = new Pass(FULLSCREEN_VERT, STREAK_FRAG, {tA: {value: null}, uTexel: {value: new THREE.Vector2()}, uFirst: {value: 0}});
+    this.pFinal = new Pass(FULLSCREEN_VERT, FINAL_FRAG, {
+      tHdr: {value: null}, tSk: {value: null}, tBloom: {value: null}, tStreak: {value: null}, uNoise: this.u.uNoise,
+      uRes: this.u.uRes, uPxScale: this.u.uPxScale, uExposure: {value: 1}, uBloom: {value: 0.1}, uFrame: {value: 0},
+      uGrain: {value: 0.03}, uVig: {value: 0.5}, uCa: {value: 0.0035}, uLinearOut: {value: 0}, uFlash: {value: 0},
+    });
+    this.rain = this.particles(RAIN_VERT, RAIN_FRAG, DROP_BAND.rain, 0xa11ce);
+    this.splash = this.particles(SPLASH_VERT, SPLASH_FRAG, DROP_BAND.splash, 0xb0b0);
+
+    const st = buildStars();
+    this.fire = this.instanced(FIREWORK_VERT, FIREWORK_FRAG, st.count, {aSeed: [st.seed, 4], aIdx: [st.idx, 2]});
+    const bo = new Float32Array(BEAMS.length * 4);
+    const bd = new Float32Array(BEAMS.length * 4);
+    const bc = new Float32Array(BEAMS.length * 4);
+    BEAMS.forEach((b, i) => {
+      bo.set([...b.o, b.len], i * 4);
+      bd.set([b.yaw, b.pitch, b.sweep, (i * 0.618) % 1], i * 4);
+      bc.set([...b.col, b.group], i * 4);
+    });
+    // 光束沿长度细分，透视与衰减都逐段计算
+    const strip: number[] = [];
+    const idx: number[] = [];
+    const S = 14;
+    for (let i = 0; i <= S; i++) strip.push(i / S, -1, 0, i / S, 1, 0);
+    for (let i = 0; i < S; i++) idx.push(i * 2, i * 2 + 2, i * 2 + 1, i * 2 + 1, i * 2 + 2, i * 2 + 3);
+    this.beams = this.instanced(BEAM_VERT, BEAM_FRAG, BEAMS.length, {aO: [bo, 4], aD: [bd, 4], aC: [bc, 4]}, strip, idx);
+  }
+
+  private instanced(
+    vert: string, frag: string, n: number, attrs: Record<string, [Float32Array, number]>,
+    pos: number[] = [0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0], idx: number[] = [0, 1, 2, 0, 2, 3],
+  ): THREE.Scene {
+    const g = new THREE.InstancedBufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+    g.setIndex(idx);
+    for (const [k, [d, size]] of Object.entries(attrs)) g.setAttribute(k, new THREE.InstancedBufferAttribute(d, size));
+    g.instanceCount = n;
+    const m = new THREE.Mesh(g, new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3, vertexShader: vert, fragmentShader: frag, uniforms: this.u, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor,
+    }));
+    m.frustumCulled = false;
+    const sc = new THREE.Scene();
+    sc.add(m);
+    return sc;
+  }
+  /** 空中光效：镜像通道用硬件深度，主画面在着色器里与几何缓冲比较 */
+  private air(t: number, mirrored: boolean): void {
+    for (const sc of [this.beams, this.fire]) {
+      if (sc === this.fire && t < T.finale) continue;
+      if (sc === this.beams && this.u.uBeams.value < 0.01) continue;
+      ((sc.children[0] as THREE.Mesh).material as THREE.Material).depthTest = mirrored;
+      this.r.render(sc, this.cam);
+    }
+  }
+
+  private particles(vert: string, frag: string, n: number, seed: number): THREE.Scene {
+    const rng = new Rng(seed);
+    const d = new Float32Array(n * 4);
+    for (let i = 0; i < d.length; i++) d[i] = rng.f();
+    return this.instanced(vert, frag, n, {aSeed: [d, 4]});
+  }
+
+  private clear(rt: THREE.WebGLRenderTarget, c: number[][], depth = false): void {
+    const gl = this.r.getContext() as WebGL2RenderingContext;
+    this.r.setRenderTarget(rt);
+    c.forEach((v, i) => gl.clearBufferfv(gl.COLOR, i, v));
+    if (depth) {
+      this.r.state.buffers.depth.setMask(true);
+      gl.clearBufferfv(gl.DEPTH, 0, [1]);
+    }
+  }
+
+  /** 每帧一次：招牌亮度、光场、曝光等慢变量 */
+  private prepare(t: number, frame: number): void {
+    const lv = this.board.update(t, frame);
+    this.signData.set(lv);
+    this.signTex.needsUpdate = true;
+    this.volume.update(lv, ambientGain(t));
+    for (const x of this.volTex) x.needsUpdate = true;
+    const u = this.u;
+    u.uKick.value = kick(t);
+    u.uBeat.value = Math.max(0, (t - T.drop) / ((T.finale - T.drop) / 16));
+    u.uAmb.value.set(0.020, 0.024, 0.036).multiplyScalar(t < T.drop ? 1.6 : 1);
+    u.uDraw.value = 0.30 + 0.75 * smooth(0, 1.0, t);
+    u.uBoil.value = Math.floor(t * 9);
+    u.uInk.value = t >= T.subBoom && t < T.drop + 0.3 ? 46 * (1 - Math.exp(-(t - T.subBoom) / 0.42)) : -1;
+    u.uShell.value = t < T.drop ? 0 : keyed([[T.drop, 1.7], [T.drop + 0.35, 1.0], [T.clap1 - 0.02, 0.8], [T.clap1, 1.5], [T.clap1 + 0.5, 0.8]], t);
+    u.uPaper.value = keyed([[T.drop, 1], [T.drop + 0.35, 0.72], [T.clap1, 0.5], [T.clap1 + 0.4, 0.34]], t);
+    const street = 1 - smooth(T.clap7, T.central + 0.2, t);
+    u.uFogA.value.set(keyed([[T.drop, 0.030], [T.street, 0.021], [T.clap7, 0.017]], t) * (0.0 + street), keyed([[T.clap7, 0.0006], [T.clap9, 0.00115], [T.harbour, 0.0009], [T.finale, 0.00075]], t), 0.0065, 0.26);
+    u.uFogCol.value.set(0.050, 0.032, 0.052).multiplyScalar(1 + 0.5 * downbeat(t, 0.4));
+    const fire = fireGlow(t);
+    const lowFog = 1.0 + 0.7 * downbeat(t, 0.45) + 0.35 * kick(t, 0.2) + 0.6 * fireGlow(t);
+    u.uFogB.value.set(0.17 * lowFog, 0.082 * lowFog, 0.105 * lowFog, t < T.clap7 ? 0 : 20);
+    u.uSky.value.set(1 + 0.25 * fire, 1, 0.7 * downbeat(t, 0.4) + 0.25 * kick(t, 0.2) + 0.55 * fire, t);
+    const last = KICK_TIMES.filter((x) => x <= t).pop();
+    u.uSince.value = last === undefined ? 9 : t - last;
+    u.uPulse.value.set(kick(t, 0.22), clap(t, 0.16), downbeat(t, 0.4), Math.max(0, (t - T.drop) * (BPM / 60)));
+    u.uBeams.value = smooth(T.kick10, T.kick10 + 0.05, t) * keyed([[T.kick10, 0.55], [T.clap13, 0.75], [T.finale, 1.0]], t);
+  }
+
+  private subframe(ts: number, dt: number, i: number, n: number, frame: number): void {
+    const {u, r} = this;
+    const t = cityTime(ts);
+    const c = cameraAt(t);
+    const aspect = this.w / this.h;
+    const jx = ((halton(i + 1, 2) - 0.5) * 2) / this.w;
+    const jy = ((halton(i + 1, 3) - 0.5) * 2) / this.h;
+    const near = keyed([[T.clap7, 0.06], [T.central, 0.25], [T.harbour, 0.4]], t);
+    const far = 5200;
+    const tan = Math.tan(c.fov / 2);
+
+    u.uTime.value = t;
+    u.uSub.value = i + (frame % 32) * 47;
+    u.uWave.value.w = waveUniform(t);
+    u.uImpact.value = t >= T.drop && t < T.drop + 1.6 ? t - T.drop : -1;
+    const dr = dropletAt(t);
+    if (dr) u.uDrop.value.set(WAVE_ORIGIN[0], dr.y, WAVE_ORIGIN[2], dr.r);
+    else u.uDrop.value.w = 0;
+    this.city.moveTraffic(t);
+    BOATS.slice(0, 2).forEach((b, k) => {
+      const p = boatAt(b, t);
+      const s = Math.hypot(b.vel[0], b.vel[2]) || 1;
+      (k ? u.uBoatB : u.uBoatA).value.set(p[0], p[2], b.vel[0] / s, b.vel[2] / s);
+    });
+    u.uIgn.value.w = t < T.central ? 0 : Math.min(2000, (t - T.central) * 330 + (t > T.clap9 ? 2000 : 0));
+
+    // —— 1. 平面镜像 ——
+    {
+      const M = 1.18; // 镜像视野略放大，磨砂反射取样不会撞到边界
+      const mc = {
+        pos: [c.pos[0], -c.pos[1], c.pos[2]],
+        right: [c.right[0], -c.right[1], c.right[2]],
+        up: [c.up[0], -c.up[1], c.up[2]],
+        fwd: [c.fwd[0], -c.fwd[1], c.fwd[2]],
+        fov: 2 * Math.atan(tan * M),
+      };
+      // 真实世界坐标 (x,y,z) 由镜像相机观察：等价于把世界沿 y=0 翻转；x 再翻一次以保持三角形绕序
+      viewProj(this.vp, {...mc, right: mc.right.map((v) => -v)}, aspect, near, far, 0, 0);
+      u.uVPmir.value.copy(this.vp);
+      u.uVPmir.value.elements.forEach((_: number, k: number, e: number[]) => { if (k % 4 === 0) e[k] = -e[k]; });
+      u.uVP.value.copy(this.vp);
+      u.uInvVP.value.copy(this.vp).invert();
+      u.uEye.value.set(mc.pos[0], mc.pos[1], mc.pos[2]);
+      u.uPix.value = (2 * tan * M) / this.rtMir.height;
+      u.uMirror.value = 1;
+      this.culler.set(this.vp);
+      this.city.cull(this.culler, t, false);
+      this.clear(this.rtMir, [[0, 0, 0, 1e4]], true);
+      this.pSky.render(r, this.rtMir);
+      r.render(this.city.solid, this.cam);
+      this.air(t, true);
+    }
+
+    // —— 2. 几何缓冲：颜色+素描灰调 / 法线+距离 ——
+    viewProj(this.vp, c, aspect, near, far, jx, jy);
+    u.uVP.value.copy(this.vp);
+    u.uInvVP.value.copy(this.vp).invert();
+    u.uEye.value.set(...c.pos);
+    u.uPix.value = (2 * tan) / this.h;
+    u.uMirror.value = 0;
+    u.uMir.value = this.rtMir.texture;
+    this.culler.set(this.vp);
+    this.city.cull(this.culler, t, true);
+    this.clear(this.rtG, [[0, 0, 0, 0.9], [0, 0, 1e4, 0]], true);
+    r.render(this.city.solid, this.cam);
+    r.render(this.city.ground, this.cam);
+
+    // —— 3. 合成 ——
+    u.tC.value = this.rtG.textures[0];
+    u.tG.value = this.rtG.textures[1];
+    this.pComp.render(r, this.rtComp);
+
+    // —— 4. 雨丝与飞溅 ——
+    const t0 = cityTime(ts - dt / 2);
+    const t1 = cityTime(ts + dt / 2);
+    viewProj(this.vpSub[0], cameraAt(t0), aspect, near, far, jx, jy);
+    viewProj(this.vpSub[1], cameraAt(t1), aspect, near, far, jx, jy);
+    u.uT.value.set(t0, t1, t);
+    u.uBoxC.value.set(c.pos[0] + c.fwd[0] * 11, c.pos[1] + c.fwd[1] * 8, c.pos[2] + c.fwd[2] * 11);
+    u.uRainGain.value = 11;
+    r.setRenderTarget(this.rtComp);
+    r.render(this.rain, this.cam);
+    if (t >= T.drop && t < T.drop + 1.6) r.render(this.splash, this.cam);
+    this.air(t, false);
+
+    // —— 5. 累积 ——
+    this.pAcc.mat.uniforms.tA.value = this.rtComp.textures[0];
+    this.pAcc.mat.uniforms.tB.value = this.rtComp.textures[1];
+    this.pAcc.mat.uniforms.uWeight.value = 1 / n;
+    this.pAcc.render(r, this.rtAcc);
+  }
+
+  private post(t: number, frame: number, out: THREE.WebGLRenderTarget | null): void {
+    const {r} = this;
+    const d = this.pDown.mat.uniforms;
+    let src: THREE.Texture = this.rtAcc.textures[0];
+    let sw = this.w;
+    let sh = this.h;
+    this.down.forEach((rt, i) => {
+      d.tA.value = src;
+      d.uTexel.value.set(1 / sw, 1 / sh);
+      d.uFirst.value = i === 0 ? 1 : 0;
+      d.uThresh.value = 1.1;
+      this.pDown.render(r, rt);
+      src = rt.texture;
+      sw = rt.width;
+      sh = rt.height;
+    });
+    const q = this.pUp.mat.uniforms;
+    let acc = this.down[this.down.length - 1];
+    for (let i = this.down.length - 2; i >= 0; i--) {
+      q.tA.value = acc.texture;
+      q.tB.value = this.down[i].texture;
+      q.uTexel.value.set(1 / acc.width, 1 / acc.height);
+      q.uMix.value = 1.02;
+      this.pUp.render(r, this.up[i]);
+      acc = this.up[i];
+    }
+    const s = this.pStreak.mat.uniforms;
+    let ss: THREE.Texture = this.down[1].texture;
+    for (let i = 0; i < 3; i++) {
+      s.tA.value = ss;
+      s.uTexel.value.set((1.4 * 4 ** i) / this.streak[i].width, 0);
+      s.uFirst.value = i === 0 ? 1 : 0;
+      this.pStreak.render(r, this.streak[i]);
+      ss = this.streak[i].texture;
+    }
+    const f = this.pFinal.mat.uniforms;
+    f.tHdr.value = this.rtAcc.textures[0];
+    f.tSk.value = this.rtAcc.textures[1];
+    f.tBloom.value = acc.texture;
+    f.tStreak.value = ss;
+    f.uFrame.value = frame;
+    f.uExposure.value = keyed([[T.drop, 1.0], [T.clap1, 1.0], [T.street, 1.02], [T.central, 1.1], [T.harbour, 1.15]], t);
+    f.uFlash.value = 0.16 * downbeat(t, 0.12) + 0.1 * kick(t, 0.09) + 0.05 * clap(t, 0.06);
+    f.uBloom.value = 0.052;
+    this.pFinal.render(r, out);
+  }
+
+  /** 渲染一帧到 rtOut；返回真正使用的子帧数 */
+  render(frame: number, override?: {samples?: number}): number {
+    const t = frame / FPS;
+    const n = override?.samples ?? samplesForFrame(frame, this.opt.base, this.opt.max);
+    this.prepare(cityTime(t), frame);
+    this.clear(this.rtAcc, [[0, 0, 0, 0], [0, 0, 0, 0]]);
+    const span = SHUTTER / FPS;
+    for (let i = 0; i < n; i++) {
+      const ts = t + span * ((i + 0.5) / n - 0.5);
+      this.subframe(ts, span / n, i, n, frame);
+    }
+    this.post(cityTime(t), frame, this.rtOut);
+    return n;
+  }
+
+  /** 同步读回像素（readPixels 会强制等待全部绘制命令完成），转成自上而下的 RGBA */
+  read(): {pixels: Uint8ClampedArray; stats: Omit<FrameStats, 'frame' | 'samples'>} {
+    const {w, h} = this;
+    const buf = new Uint8Array(w * h * 4);
+    this.r.readRenderTargetPixels(this.rtOut, 0, 0, w, h, buf);
+    const out = new Uint8ClampedArray(w * h * 4);
+    const row = w * 4;
+    let sum = 0;
+    let max = 0;
+    for (let y = 0; y < h; y++) out.set(buf.subarray((h - 1 - y) * row, (h - y) * row), y * row);
+    for (let i = 0; i < out.length; i += 4 * 37) {
+      const l = (out[i] * 0.2126 + out[i + 1] * 0.7152 + out[i + 2] * 0.0722) / 255;
+      sum += l;
+      if (l > max) max = l;
+    }
+    return {pixels: out, stats: {mean: sum / Math.ceil(out.length / (4 * 37)), max}};
+  }
+
+  get worldInfo(): string {
+    const w = this.city.world;
+    return `chunks ${w.chunks.size} signs ${w.signs.length} lights ${w.lights.length}`;
+  }
+}
+export const _unused = clamp;
