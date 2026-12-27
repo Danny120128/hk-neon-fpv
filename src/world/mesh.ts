@@ -35,6 +35,8 @@ export interface Mat {
   seed?: number;
   p0?: number;
   p1?: number;
+  /** 所属楼栋的中轴 x：天际线光波按它逐栋点亮，整栋楼同时亮，不会在墙面上切出一条竖线 */
+  cx?: number;
 }
 
 export interface Frame {
@@ -72,7 +74,7 @@ export class Geo {
     this.uv.push(u, v);
     this.dat.push(m.id, m.seed ?? 0, m.p0 ?? 0, m.p1 ?? 0);
     const c = m.c ?? [0.5, 0.5, 0.5];
-    this.col.push(c[0], c[1], c[2], 1);
+    this.col.push(c[0], c[1], c[2], m.cx ?? 1);
     for (let k = 0; k < 3; k++) {
       if (p[k] < this.min[k]) this.min[k] = p[k];
       if (p[k] > this.max[k]) this.max[k] = p[k];

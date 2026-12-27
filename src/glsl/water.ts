@@ -1,5 +1,6 @@
 import {COMMON, VOLUME, WAVE} from './common';
 import {REFLECT, RIPPLE} from './ground';
+import {ROAD_GLSL} from './roads';
 
 /**
  * 维港海面与中环地面（同一平面 y=0）。
@@ -39,6 +40,13 @@ float wake(vec2 p, vec4 b, float k) {
   return f;
 }
 
+/** 周期条纹在一个像素里的精确覆盖率（与 tower.ts 同） */
+float band(float x, float w, float p, float px) {
+  float a = x - px * 0.5, b = x + px * 0.5;
+  return sat(((floor(b / p) - floor(a / p)) * w + min(b - p * floor(b / p), w) - min(a - p * floor(a / p), w)) / px);
+}
+${ROAD_GLSL}
+
 void main() {
   vec3 V = uEye - vP;
   float dist = length(V);
@@ -48,34 +56,16 @@ void main() {
   bool land = vDat.x > 4.5;
 
   if (land) {
-    // 中环地面：湿柏油路网，车流是跑动的红白光点
-    vec2 g = vec2(38.0, 29.0);
-    vec2 q = p + vec2(19.0, 6.0);
-    vec2 f = abs(fract(q / g) - 0.5) * g;
-    vec2 id = floor(q / g);
-    float rx = g.x * 0.5 - f.x, rz = g.y * 0.5 - f.y;
-    float road = smoothstep(5.2, 4.6, min(rx, rz));
-    vec3 col = vec3(0.004, 0.004, 0.006) + vec3(0.05, 0.026, 0.036) * 0.25;
-    vec2 sl = slope2(gl_FragCoord.xy, 11.0, 0.07);
+    // 中环地面：多车道路网与车流（见 roads.ts），再叠一层拉长的城市倒影
+    float pw = uIgn.w > 1500.0 ? 1.0 : smoothstep(0.0, 8.0, uIgn.w - distance(vP, uIgn.xyz)) + 0.12;
+    float wet, road;
+    vec3 col = streets(vP, V, px, pw, wet, road);
+    // 湿沥青朝镜头方向粗、横向细：霓虹和窗灯的倒影被抻成一道道竖条
+    vec2 g2 = slope2(gl_FragCoord.xy, 11.0, 1.0), e = normalize(V.xz + 1.0e-4);
+    vec2 sl = e * g2.x * 0.13 + vec2(-e.y, e.x) * g2.y * 0.028;
     vec4 m = mirror(vP, V, normalize(vec3(sl.x, 1.0, sl.y)), dist);
     float F = 0.03 + 0.97 * pow(1.0 - max(V.y, 0.0), 4.6);
-    col += min(m.rgb, vec3(16.0)) * F * mix(0.35, 0.9, road);
-    bool alongZ = rx < rz;
-    float s = alongZ ? p.y : p.x;
-    float lane = (alongZ ? q.x - (floor(q.x / g.x + 0.5)) * g.x : q.y - (floor(q.y / g.y + 0.5)) * g.y);
-    float dirn = sign(lane);
-    float v = s + dirn * uTime * 14.0;
-    float cell = floor(v / 7.0 + (alongZ ? id.x : id.y) * 3.7);
-    float on = step(0.40, h1(cell * 1.7 + dirn * 9.0 + (alongZ ? id.x : id.y)));
-    float cx = (fract(v / 7.0 + (alongZ ? id.x : id.y) * 3.7) - 0.5) * 7.0;
-    float cy = abs(abs(lane) - 2.4);
-    float rr = max(0.34, px * 0.8);
-    float car = exp(-(cx * cx * 0.35 + cy * cy) / (rr * rr)) * on * road * min(1.0, 0.16 / (rr * rr) * 1.4);
-    float pw = uIgn.w > 1500.0 ? 1.0 : smoothstep(0.0, 8.0, uIgn.w - distance(vP, uIgn.xyz)) + 0.12;
-    col += (dirn > 0.0 ? vec3(1.0, 0.06, 0.03) : vec3(1.0, 0.88, 0.66)) * car * 7.0 * pw;
-    // 路灯洒下的光斑
-    vec2 lf = vec2(alongZ ? abs(lane) - 5.4 : abs(lane) - 5.4, (fract(s / 13.0) - 0.5) * 13.0);
-    col += vec3(1.0, 0.60, 0.28) * 0.34 * exp(-dot(lf, lf) * 0.11) * road * pw;
+    col += min(m.rgb, vec3(16.0)) * F * wet;
     oC = vec4(col, 0.6);
     oG = vec4(octEnc(vec3(0.0, 1.0, 0.0)), dist, 0.25);
     return;

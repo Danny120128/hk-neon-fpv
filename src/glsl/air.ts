@@ -13,6 +13,7 @@ void clipDepth(float d) {
 /**
  * 体积光柱：面向镜头的长条，宽度沿长度线性扩散。锥体里的光通量不变，截面越大越稀薄，
  * 所以亮度按 1/宽度 衰减，再叠一层雾的吸收；横截面是高斯，没有硬边。
+ * 灯具藏在女儿墙后面：贴着屋顶的一段从零慢慢浮出来，看不到灯口，也没有一个亮疙瘩。
  */
 export const BEAM_VERT = /* glsl */ `
 precision highp float;
@@ -20,32 +21,39 @@ in vec3 position;
 in vec4 aO;
 in vec4 aD;
 in vec4 aC;
+in vec4 aW;   // 起点半径（米）、扩散率、亮度、底部渐隐长度（米）
 uniform mat4 uVP;
 uniform vec3 uEye;
 uniform float uTime;
 uniform float uPix;
+uniform float uPxScale;
 uniform vec4 uPulse;
+uniform vec4 uSkyline;
 uniform float uBeams;
 uniform vec4 uKow;
 out vec3 vP;
 out vec3 vC;
 out vec2 vS;
 void main() {
-  float yaw = aD.x + aD.z * sin(uTime * 0.85 + aD.w * 6.0);
-  float pit = aD.y + 0.09 * sin(uTime * 0.7 + aD.w * 11.0);
-  // 港岛的光柱朝 -Z 斜射上天；九龙（group 3）朝 +Z
-  bool kow = aC.w > 2.5;
+  // 港岛的光柱朝 -Z 斜射上天；九龙（group 3）朝 +Z；4、5 是光波起拍时扫过的激光扇面
+  bool kow = aC.w > 2.5 && aC.w < 3.5, fan = aC.w > 3.5;
+  float age = uTime - uSkyline.x;
+  float yaw = aD.x + aD.z * (fan ? age * 1.9 - 0.25 : sin(uTime * 0.85 + aD.w * 6.0));
+  float pit = aD.y + (fan ? age * 0.10 : 0.05 * sin(uTime * 0.7 + aD.w * 11.0));
   vec3 d = vec3(sin(yaw) * cos(pit), sin(pit), (kow ? 1.0 : -1.0) * cos(yaw) * cos(pit));
   float s = position.x * position.x, l = s * aO.w;
   vec3 c = aO.xyz + d * l;
   vec3 side = normalize(cross(d, uEye - c));
-  // 画出来的条带比光柱本身宽一倍，留给高斯的尾巴
-  float core = kow ? 2.4 + l * 0.058 : 0.9 + l * 0.036;
-  float w = max(core * 2.1, distance(c, uEye) * uPix * 1.5);
+  // 画出来的条带比光柱本身宽一倍，留给高斯的尾巴；再细也不小于一个半像素（按 1080p 折算）
+  float core = aW.x + l * aW.y;
+  float w = max(core * 2.1, distance(c, uEye) * uPix * uPxScale * 1.5);
   vP = c + side * position.y * w;
   float g = aC.w < 1.5 ? uPulse.x : uPulse.y;
-  float gain = kow ? uKow.z * (0.30 + 0.55 * uPulse.x + 0.75 * uPulse.z) * 1.7 : (0.50 + 0.85 * g + 0.40 * uPulse.z) * uBeams;
-  vC = aC.rgb * gain * ((kow ? 1.7 : 0.75) / core + 0.55 * exp(-l / 9.0)) * exp(-l / (aO.w * 0.42));
+  float gain = kow ? uKow.z * (0.40 + 0.40 * uPulse.x + 0.70 * uPulse.z)
+    : fan ? (mod(uSkyline.z, 2.0) == aC.w - 4.0 ? uSkyline.w * smoothstep(0.0, 0.05, age) * exp(-age / 0.13) : 0.0)
+    : (0.58 + 0.55 * g + 0.30 * uPulse.z) * uBeams;
+  float foot = smoothstep(0.0, aW.w, l);
+  vC = aC.rgb * gain * aW.z * foot * foot / core * exp(-l / (aO.w * 0.42));
   vS = vec2(s, position.y);
   gl_Position = uVP * vec4(vP, 1.0);
 }`;
@@ -82,6 +90,7 @@ in vec4 aSeed;   // 方向 u v、速度差、随机
 in vec2 aIdx;    // 弹序号、余烬段（100 散落火星，200 升空火尾）
 uniform mat4 uVP;
 uniform float uPix;
+uniform float uPxScale;
 uniform vec2 uRes;
 uniform vec4 uShellP[${SHELL_N}]; // 位置 + 起爆时刻
 uniform vec4 uShellC[${SHELL_N}]; // 颜色 + 半径
@@ -111,18 +120,20 @@ void main() {
   float e, r;
 
   if (aIdx.y > 150.0) {
-    // 升空：金色火尾一路洒落，越接近爆点越慢
-    if (rise < 0.01 || real > 0.30) return;
-    float a = q.x * 0.40, tb = real - a;
+    // 升空：弹头一点亮火，后面拖着细细一缕火星。每颗火星落在弹体当时经过的位置上，自己飘散、变红、熄灭
+    if (rise < 0.01 || real > 0.34) return;
+    float a = q.x * q.x * 0.46, tb = real - a;
     if (tb > 0.0) return;
-    float u = 1.0 + tb / 1.05;
+    float u = 1.0 + tb / 1.05, f = a / 0.46;
+    if (q.w < f * 0.85) return; // 越往后越稀
     vec3 o = vec3(S.x * 0.94 + 9.0 * sin(float(id) * 2.4), 3.0, S.z);
     p1 = mix(o, S.xyz, 1.0 - pow(1.0 - u, 1.7));
-    p1 += (vec3(q.y, q.z, q.w) - 0.5) * vec3(3.4, 2.0, 3.4) * (0.25 + a * 5.0) - vec3(0.0, 14.0 * a * a * 6.0, 0.0);
-    p0 = p1 + vec3(0.0, 1.6, 0.0);
-    c = mix(vec3(1.0, 0.74, 0.42), vec3(1.0, 0.34, 0.07), smoothstep(0.0, 0.25, a));
-    e = rise * 7.0 * pow(1.0 - a / 0.40, 1.6) * (0.35 + 0.9 * q.w) * smoothstep(0.30, 0.0, real);
-    r = 0.24;
+    p1 += (vec3(q.y, q.z, fract(q.w * 7.0)) - 0.5) * vec3(1.36, 0.9, 1.36) * (0.22 + a * 5.0) - vec3(0.0, 60.0 * a * a, 0.0);
+    p0 = p1 - vec3(0.0, mix(1.3, 0.35, sqrt(f)), 0.0);
+    c = mix(vec3(1.0, 0.84, 0.60), vec3(1.0, 0.33, 0.06), smoothstep(0.0, 0.30, f));
+    float tw = 0.35 + 1.3 * h1(q.y * 57.0 + floor(uTime * 60.0) * 1.3);
+    e = rise * (3.4 * pow(1.0 - f, 1.7) * tw + 26.0 * exp(-a / 0.010)) * smoothstep(0.34, 0.02, real);
+    r = mix(0.15, 0.07, sqrt(f));
   } else {
     if (x < 0.0) return;
     bool willow = kind == 1.0, palm = kind == 2.0, strobe = kind == 3.0;
@@ -185,7 +196,7 @@ void main() {
   vec2 t = L > 1e-3 ? dl / L : vec2(0.0, 1.0), n = vec2(-t.y, t.x);
   float dist = distance(p1, uEye);
   r /= dist * uPix;
-  float w = max(r, 0.75);
+  float w = max(r, 0.75 * uPxScale);
   vec2 s = mix(sa, sb, position.x) + t * (position.x * 2.0 - 1.0) * w * 0.5 + n * position.y * w;
   gl_Position = vec4(s / (uRes * 0.5), clamp(mix(a4.z / a4.w, b4.z / b4.w, position.x), -1.0, 1.0), 1.0);
   vC = c * e * min(1.0, r / w);

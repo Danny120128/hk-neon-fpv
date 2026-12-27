@@ -1,9 +1,11 @@
 import {FIRE_RATE, SHELL_N} from './air';
 import {COMMON, VOLUME, WAVE} from './common';
+import {FRONT} from './front';
 import {PUDDLE} from './ground';
 import {COMET} from './paint';
 import {SKY} from './sky';
 import {RIDGE_GLSL} from '../world/peak';
+import {WAVE_CORE, WAVE_SPEED} from '../film/show';
 
 export const FULLSCREEN_VERT = /* glsl */ `
 precision highp float;
@@ -38,6 +40,7 @@ export const COMPOSITE_FRAG = /* glsl */ `
 ${COMMON}
 ${VOLUME}
 ${WAVE}
+${FRONT}
 ${SKY}
 ${PUDDLE}
 ${COMET}
@@ -53,11 +56,13 @@ uniform float uDraw;      // 开场起稿进度 0..1
 uniform float uBoil;      // 线条抖动的离散步
 uniform float uInk;       // 预爆墨晕半径（米），<0 关闭
 uniform vec3 uInkO;       // 墨晕圆心：点燃那一刻颜料核的位置
+uniform vec4 uSkyline;    // 天际线光波：x 最近一个八分音的时刻 y 再上一个 z 序号 w 强度
 uniform vec4 uFogA;       // x 街巷雾密度 y 开阔雾密度 z 高度衰减 w 散射增益
 uniform vec3 uFogCol;
 uniform vec4 uFogB;       // 贴地雾颜色 + 厚度（米）
 uniform float uFogK;      // 贴地雾浓度
 uniform float uShell;     // 波前能量
+uniform float uWaveV;     // 波前自身在一个子帧里推进的距离（米）
 uniform float uHit;       // 颜料落地瞬间的冲击光
 uniform vec4 uShellP[${SHELL_N}]; // 焰火位置 + 起爆时刻
 uniform vec4 uShellC[${SHELL_N}]; // 焰火颜色 + 半径
@@ -153,7 +158,7 @@ vec3 paperColor(vec2 px, float shade) {
   return c * (0.93 + 0.10 * g + 0.05 * f);
 }
 
-vec3 sketch(vec2 uv, vec4 c, vec4 g, vec3 P, vec3 N, float dist, bool isSky, out float chalk) {
+vec3 sketch(vec2 uv, vec4 c, vec4 g, vec3 P, vec3 N, float dist, bool isSky, out float line) {
   vec2 px = vUv * uRes / uPxScale;          // 以 1080p 像素为单位的画纸坐标
   float px1 = dist * uPix * uPxScale;      // 1080p 像素对应的世界尺寸
   float air = 1.0 - exp(-max(dist - 5.0, 0.0) * 0.021);
@@ -192,7 +197,7 @@ vec3 sketch(vec2 uv, vec4 c, vec4 g, vec3 P, vec3 N, float dist, bool isSky, out
   float s = uPxScale;
   float e1 = edges(uv + wob * 3.4 * s / uRes, 1.05 * s);
   float e2 = edges(uv + (wo2 * 6.5 + vec2(0.8, -0.5)) * s / uRes, 0.8 * s);
-  float line = max(e1 * (0.74 + 0.4 * vnoise(px * 0.03 + 11.0)), e2 * 0.42 * step(0.42, vnoise(px * 0.012 + uBoil)));
+  line = max(e1 * (0.74 + 0.4 * vnoise(px * 0.03 + 11.0)), e2 * 0.42 * step(0.42, vnoise(px * 0.012 + uBoil)));
   line *= mix(1.0, 0.30, air);
 
   vec3 paper = paperColor(px, 0.5 + 0.5 * smoothstep(0.9, 0.2, rad));
@@ -205,10 +210,49 @@ vec3 sketch(vec2 uv, vec4 c, vec4 g, vec3 P, vec3 N, float dist, bool isSky, out
   vec3 lineC = mix(inkC * 0.8, vec3(0.50, 0.56, 0.64), smoothstep(0.36, 0.17, t) * rWash);
   col = mix(col, lineC, sat(line * (0.72 + 0.5 * grain)) * rLine * 0.96);
   // 白粉笔/白墨提亮：灯、店铺内景、雨痕高光
-  chalk = lit * (1.0 - air * 0.4) * rHatch * (0.55 + 0.6 * grain);
+  float chalk = lit * (1.0 - air * 0.4) * rHatch * (0.55 + 0.6 * grain);
   col = mix(col, vec3(0.93, 0.955, 0.985), sat(chalk));
   // 反差曲线：以中灰为轴，把墨压到底、把留白推到顶（保持冷调色相）
   return min(col * pow(max(lum(col), 1.0e-3) / 0.27, 0.42), vec3(1.12));
+}
+
+/**
+ * 颜料核的近场光：核心一盏熔金，尾迹上再排三盏渐弱的洋红，各自按平方反比衰减、9 米外归零。
+ * 纸面只接很薄的一层漫反射；真正让人觉得"有个发光体贴着墙飞过去"的是边——
+ * 卷闸的横棱、雨棚前沿、金属管线在掠射角上被勾出一道暖金/洋红，湿的地方再加一点高光。
+ */
+vec3 cometRim(vec3 P, vec3 N, vec3 dir, float gloss, float line, float paper) {
+  vec3 s = vec3(0.0);
+  float nv = max(-dot(N, dir), 0.0), graze = pow(1.0 - nv, 3.0);
+  for (int i = 0; i < 4; i++) {
+    vec3 o = uTrail[i * 5].xyz - P;
+    float d2 = dot(o, o), fall = max(1.0 - d2 / 81.0, 0.0);
+    if (fall <= 0.0) continue;
+    vec3 L = o / sqrt(d2);
+    float nl = dot(N, L);
+    float spec = pow(max(dot(N, normalize(L - dir)), 0.0), mix(10.0, 56.0, gloss)) * gloss;
+    float edge = (0.62 * graze * smoothstep(-0.35, 0.45, nl) * (0.35 + 0.65 * sat(dot(L, dir))) + 1.25 * line * sat(nl * 0.6 + 0.55)) * (0.30 + 0.85 * gloss);
+    float e = max(nl * 0.8 + 0.2, 0.0) * 0.17 * paper + spec * 1.6 + edge;
+    vec3 c = i == 0 ? mix(GOLD, MAGENTA, smoothstep(2.2, 5.5, sqrt(d2))) * 1.35 : MAGENTA * (1.05 - 0.24 * float(i));
+    s += c * e * fall * fall / (0.6 + d2);
+  }
+  return s;
+}
+
+/**
+ * 一条细线（截面 exp(-|m|/w)）在一个子帧时间片里扫过像素，前沿场从 a 变到 b：直接给出这段时间的平均亮度。
+ * 各子帧的时间片首尾相接，加起来就是整次曝光的精确积分，再快的甩动拖出来的也是连续的光，不是一排复制品。
+ */
+float sweepLine(float a, float b, float w) {
+  float d = a - b;
+  if (abs(d) < 0.02 * w) return exp(-abs(0.5 * (a + b)) / w);
+  return w * (sign(a) * (1.0 - exp(-abs(a) / w)) - sign(b) * (1.0 - exp(-abs(b) / w))) / d;
+}
+float stepArea(float x, float s) { float u = sat((x + s) / (2.0 * s)); return x >= s ? x : 2.0 * s * u * u * u * (1.0 - 0.5 * u); }
+/** 同理：smoothstep(-s, s, m) 在这段时间里的平均值 */
+float sweepStep(float a, float b, float s) {
+  float d = a - b;
+  return abs(d) < 0.02 * s ? smoothstep(-s, s, 0.5 * (a + b)) : (stepArea(a, s) - stepArea(b, s)) / d;
 }
 
 void main() {
@@ -238,8 +282,20 @@ void main() {
   vec3 N = isSky ? -dir : octDec(g.xy);
 
   bool full = uWave.w > 400.0, none = uWave.w < 0.0;
-  float m = full ? 400.0 : (none ? -400.0 : waveField(P));
-  float cover = full ? 1.0 : (none ? 0.0 : smoothstep(-0.03 - wd * uPix * 0.7, 0.03 + wd * uPix * 0.7, m));
+  vec3 aux = vec3(0.0), ax2 = vec3(0.0);
+  float m = full ? 400.0 : (none ? -400.0 : frontField(P, aux));
+  float px = wd * uPix * uPxScale; // 1080p 的一个像素盖住多少米：火边的粗细按它算，4K 只是更锐，不会更细
+  float ma = m, mb = m, m1 = m;    // 时间片起、止时刻的前沿场
+  bool front = !full && !none && abs(m) < 4.2;
+  if (front) {
+    // 沿着同一块墙面、地面走，而不是绕着镜头走：巷子里几乎都是掠射面，同样一个像素要多跨好几倍的距离
+    vec3 d1 = rayAt(uv + vel);
+    float t1 = isSky ? wd : clamp(dot(P - uEye, N) / min(dot(d1, N), -1.0e-3), 0.5 * wd, 2.0 * wd);
+    m1 = frontField(uEye + d1 * t1, ax2);
+    ma = m + (m1 - m) * jit - 0.5 * uWaveV;
+    mb = ma - (m1 - m) + uWaveV;
+  }
+  float cover = full ? 1.0 : (none ? 0.0 : sweepStep(ma, mb, 0.03 + px * 0.7));
 
   // ───────── 彩色世界 ─────────
   vec3 col = vec3(0.0);
@@ -263,7 +319,7 @@ void main() {
         float dl = distance(S, uEye) - sd;
         occ += step(0.02, dl) * smoothstep(R * 2.4, R * 0.7, dl);
       }
-      col *= mix(1.0, 1.0 - 0.82 * occ / 4.0, 1.0 - g.w);
+      col *= mix(1.0, 1.0 - 0.82 * occ / 4.0, 1.0 - max(g.w, 0.0));
     }
   }
 
@@ -302,6 +358,12 @@ void main() {
     float a = 1.0 - exp(-od);
     // 高处的霾映的是夜空，贴地才是城市的暖色
     vec3 hc = uEye.z < -340.0 && P.z > -345.0 ? mix(uFogCol, vec3(0.020, 0.024, 0.050) * (1.0 + 0.5 * uSky.z), smoothstep(20.0, 190.0, P.y)) : uFogCol;
+    // 几百米以外，霾的颜色就是那个方向贴着地平线的天色：远楼、远海化进夜空里，不会在天际留下一块色板
+    // 海面上没有招牌给雾染色，更早就归于天色
+    float aer = uEye.z < -100.0 ? smoothstep(330.0, 950.0, dist) : 0.0;
+    float open = uEye.z < -100.0 ? max(aer, smoothstep(-340.0, -380.0, P.z) * smoothstep(80.0, 340.0, dist)) : 0.0;
+    vec3 hzn = open > 0.0 ? sky(normalize(vec3(dir.x, 0.04, dir.z)), uEye) : vec3(0.0);
+    hc = mix(hc, hzn, aer);
     hdr = mix(hdr, hc, a);
     // 贴地一层更浓的雨雾，被街灯和霓虹从里面点亮
     if (uFogB.w > 0.0) {
@@ -312,7 +374,24 @@ void main() {
       // 雾被不同颜色的招牌染成一段洋红、一段青蓝
       float hue = smoothstep(0.36, 0.64, vnoise(vec2(P.x * 0.0075 + 7.0, P.z * 0.004)));
       vec3 fc = mix(uFogB.rgb, uFogB.rgb * vec3(0.28, 1.15, 1.7), hue);
+      fc = mix(fc, hzn * 1.12, open);
       hdr = mix(hdr, fc, 1.0 - exp(-lowOd));
+    }
+  }
+
+  // 天际线光波也把楼群之间、楼顶上方的雨雾带亮一层：薄光跟着刚点亮的那几栋楼往两侧走
+  if (uSkyline.w > 0.0 && dir.z > 0.05 && uEye.z < -380.0) {
+    float tp = (-306.0 - uEye.z) / dir.z;
+    vec2 q = (uEye + dir * tp).xy;
+    if (dist > tp * 0.80 && q.y > 0.0) {
+      vec3 glow = vec3(0.0);
+      for (int i = 0; i < 2; i++) {
+        float a = uTime - (i == 0 ? uSkyline.x : uSkyline.y);
+        if (a < 0.0 || a > 0.8) continue;
+        float x = (abs(q.x) - ${WAVE_CORE.toFixed(1)} * 0.6 - ${WAVE_SPEED.toFixed(1)} * a) / 52.0;
+        glow += mix(vec3(1.0, 0.72, 0.42), vec3(0.44, 0.74, 1.0), mod(uSkyline.z + float(i), 2.0)) * exp(-x * x) * exp(-a / 0.17) * (i == 0 ? uSkyline.w : 0.85);
+      }
+      hdr += glow * 0.050 * exp(-max(q.y - 24.0, 0.0) / 70.0) * (0.55 + 0.9 * vnoise(q * 0.03 + uTime * 0.4));
     }
   }
 
@@ -330,7 +409,7 @@ void main() {
       a = max(a, 0.70 * exp(-max(q.y - 40.0, 0.0) / 70.0) * (0.55 + 0.8 * f));
       // 凌霄阁前面让开，轮廓灯不被雾吃掉
       a *= 1.0 - 0.85 * exp(-pow((q.x + 60.0) / 52.0, 2.0)) * smoothstep(0.80, 0.95, y);
-      vec3 mc = mix(vec3(0.105, 0.056, 0.074), vec3(0.036, 0.040, 0.080), sat(q.y / 200.0)) * (0.75 + 0.5 * f) * (1.0 + 0.45 * uSky.z);
+      vec3 mc = mix(vec3(0.066, 0.044, 0.070), vec3(0.026, 0.034, 0.076), sat(q.y / 200.0)) * (0.75 + 0.5 * f) * (1.0 + 0.45 * uSky.z);
       hdr = mix(hdr, mc, sat(a));
     }
   }
@@ -400,8 +479,10 @@ void main() {
   // ───────── 素描世界 ─────────
   vec3 sk = vec3(0.0);
   if (cover < 1.0) {
-    float chalk;
-    sk = sketch(uv, c, g, P, N, dist, isSky, chalk);
+    float line = 0.0;
+    sk = sketch(uv, c, g, P, N, dist, isSky, line);
+    // 近场光染在画出来的那一层上：纸的明暗、排线的疏密都还在
+    if (uComet.w > 0.0 && !isSky) ink.rgb += cometRim(P, N, dir, max(-g.w, 0.0), line, 0.25 + 1.5 * lum(sk)) * uComet.x * uComet.w;
     if (uInk >= 0.0) {
       // 低频预爆：颜料核点燃的一瞬，一圈墨晕从它身上炸开、冲过镜头
       float r = distance(P, uInkO);
@@ -425,42 +506,31 @@ void main() {
   vec3 rim = vec3(0.0);
   float smoke = 0.0;
   if (!full && !none) {
-    float px = wd * uPix;
-    // 熔金为主，夹着几段电光蓝；同一处的火边、余温、火星用同一种颜色。
-    // 底色压得又深又纯，只有芯部一线烧到发白：高光经过 ACES 才是滚烫的金，不是粉彩
-    float el = smoothstep(0.53, 0.57, noise3(P * 0.62 + 4.0));
-    vec3 hot = mix(vec3(1.0, 0.20, 0.010), vec3(0.012, 0.15, 1.0), el);
-    vec3 core = mix(vec3(1.0, 0.62, 0.18), vec3(0.34, 0.78, 1.0), el);
-    vec3 pig = mix(vec3(1.0, 0.012, 0.30), hot, smoothstep(0.42, 0.66, noise3(P * 0.9 + 19.0)));
-    if (abs(m) < 5.0) {
-      // 火边比一个子帧里画面走过的距离还细：按扫过的距离展宽、等量调暗，火星沿这段路多取两次，累积后才是连续的拖影
-      vec3 D = (rayAt(uv + vel) - dir) * wd;
-      float sweep = 0.5 * abs(waveField(P + D) - m);
-      float grit = mix(noise3(P * 15.0), 0.5, 0.7 * smoothstep(0.03, 0.14, length(D)));
+    if (front) {
+      // 熔金为主，夹着几段电光蓝；同一处的火边、余温、火星用同一种颜色。
+      // 底色压得又深又纯，只有芯部一线烧到发白：高光经过 ACES 才是滚烫的金，不是粉彩
+      float el = frontHue(P);
+      vec3 hot = mix(vec3(1.0, 0.20, 0.010), vec3(0.010, 0.10, 1.0), el);
+      vec3 core = mix(vec3(1.0, 0.62, 0.18), vec3(0.34, 0.78, 1.0), el);
+      vec3 pig = mix(vec3(1.0, 0.012, 0.30), hot, smoothstep(-0.10, 0.45, aux.y));
+      // 亮度沿着边缓慢起伏，像火舌在喘；起伏来自与前沿同源的噪声，和轮廓一起连续变化
+      float heat = 0.35 + 1.3 * smoothstep(-0.55, 0.75, aux.z);
       // 一线白热 + 窄窄的一圈余温。亮度给在线上，不给在雾里，所以边缘锐利而不糊
-      float w = 0.018 + px * 0.9;
-      float line = exp(-abs(m) / (w + sweep)) * w / (w + sweep), warm = exp(-abs(m) / (0.085 + px));
-      float wc = 0.33 * w, white = exp(-abs(m) / (wc + sweep)) * wc / (wc + sweep);
-      rim += hot * line * 5.5 * (0.30 + 1.4 * grit) + core * white * 13.0 * grit;
-      rim += hot * warm * 1.6 * (0.3 + 1.2 * grit);
-      // 圈外：纸面先被烤焦，再迸出细碎的火星
-      if (m < 0.0) {
-        sk *= 1.0 - 0.88 * exp(m / 0.75);
-        // 火星的画面尺寸保持在几个像素：按距离取倍频，相邻两级交叉淡化
-        float lf = log2(0.085 / (px * uPxScale));
-        float f0 = exp2(floor(lf)), fk = lf - floor(lf);
-        vec2 s0 = vec2(0.0), s1 = vec2(0.0);
-        for (int k = -1; k <= 1; k++) {
-          vec3 Q = P + D * float(k) / 3.0;
-          vec2 sn = vec2(noise3(Q * f0 + 2.0), noise3(Q * f0 * 2.0 + 2.0));
-          s0 += smoothstep(vec2(0.80), vec2(0.90), sn) / 3.0;
-          s1 += smoothstep(vec2(0.87), vec2(0.96), sn) / 3.0;
+      float w = 0.016 + px * 0.9;
+      float line = sweepLine(ma, mb, w), white = sweepLine(ma, mb, 0.33 * w), warm = sweepLine(ma, mb, 0.10 + px);
+      rim += (hot * line * 7.0 + core * white * 11.0) * heat + hot * warm * 1.5 * heat;
+      // 圈外：纸面先被烤焦，再有两缕更细的火丝抢在前面，和主边时而缠上、时而分开
+      if (m < 0.6) {
+        for (int k = 0; k < 2; k++) {
+          float off = k == 0 ? 0.30 : 0.85, am = k == 0 ? 0.62 : 0.95;
+          float f0 = off + am * (k == 0 ? aux.x : aux.y), df = am * (k == 0 ? ax2.x - aux.x : ax2.y - aux.y);
+          float th = sweepLine(ma + f0 + df * jit, mb + f0 - df * (1.0 - jit), w * 0.62) * smoothstep(-2.6 + float(k), -0.15, m) * smoothstep(0.6, 0.1, m);
+          rim += (hot * 4.6 + core * 2.2) * th * heat * (k == 0 ? 0.85 : 0.5);
+          cover = max(cover, th * 0.6);
         }
-        float gate = smoothstep(-2.6, -0.1, m) * smoothstep(0.42, 0.62, noise3(P * 1.7 + 5.0));
-        float fl = mix(s0.x, s0.y, fk) * gate;
-        rim += hot * fl * 4.5 + core * mix(s1.x, s1.y, fk) * gate * 11.0;
-        cover = max(cover, fl * 0.9);
-      } else {
+      }
+      if (m < 0.0) sk *= 1.0 - 0.88 * exp(m / 0.75);
+      else {
         // 圈内：刚上色的表面还挂着一层湿颜料，越靠边越浓
         float wet = exp(-m / 0.9);
         hdr = mix(hdr, hdr * (0.35 + 2.2 * pig) + pig * c.a * c.a * 0.42, wet * 0.8 * min(uShell, 1.0));
@@ -480,11 +550,12 @@ void main() {
         float tt = -b + (i == 0 ? -s : s);
         if (tt > 0.1 && tt < dist) {
           vec3 S = uEye + dir * tt;
-          vec3 q = S * 0.75 + vec3(0.0, -uTime * 1.5, 3.0);
-          float v = fbm3(q);
-          float vein = ridge(noise3(q * 2.6 + v * 2.0));
-          vec3 vc = mix(vec3(1.0, 0.03, 0.34), vec3(0.03, 0.34, 1.0), smoothstep(0.42, 0.60, noise3(S * 0.35)));
-          float a = smoothstep(0.40, 0.74, v) * 0.30 * uShell * min(2.2, R / max(s, 0.3)) * smoothstep(0.1, 1.6, tt);
+          vec3 q = S * 0.42 + vec3(0.0, -uTime * 0.8, 3.0);
+          vec3 v0 = sn3(q), v1 = sn3(q * 2.2 + v0 * 0.7), v2 = sn3(q * 4.6 + v1 * 0.8);
+          float v = 0.5 + 0.52 * v0.x + 0.30 * v1.x + 0.14 * v2.x, vein = 1.0 - abs(v1.y + 0.35 * v2.y);
+          vein *= vein;
+          vec3 vc = mix(vec3(1.0, 0.03, 0.34), vec3(0.03, 0.34, 1.0), smoothstep(0.0, 0.35, v0.y));
+          float a = smoothstep(0.42, 0.86, v) * 0.24 * uShell * min(2.2, R / max(s, 0.3)) * smoothstep(0.1, 1.6, tt);
           a = sat(a);
           rim = mix(rim, vc * (0.045 + 0.9 * vein * vein * vein), a * 0.85);
           smoke = max(smoke, a);

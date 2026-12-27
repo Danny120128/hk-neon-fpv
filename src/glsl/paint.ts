@@ -8,7 +8,7 @@ import {TRAIL} from '../film/wave';
 export const COMET = /* glsl */ `
 const int TN = ${TRAIL.n};
 uniform vec4 uTrail[TN]; // 核走过的位置（新 → 旧），w = 该点的累计航程（米）
-uniform vec4 uComet;     // 总亮度、核半径、点燃冲量
+uniform vec4 uComet;     // 总亮度、核半径、点燃冲量、近场光强度
 uniform vec3 uCometV;    // 飞行方向
 uniform float uPix;      // 1 米外一个像素的大小
 

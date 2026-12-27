@@ -13,12 +13,14 @@ uniform mat4 modelMatrix;
 uniform mat4 uVP;
 uniform vec3 uEye;
 uniform float uPix;
+uniform float uPxScale;
 out vec3 vP;
 out vec3 vN;
 out vec2 vUv;
 out vec3 vCol;
 out vec3 vLp;
 flat out vec4 vDat;
+flat out float vHub;
 out float vThin;
 void main() {
   vec4 w = modelMatrix * vec4(position, 1.0);
@@ -28,18 +30,19 @@ void main() {
   if (id == 10 || id == 17) {
     // 细线：屏幕上至少约 1 像素宽，超出部分按比例降低不透明度
     float r = aDat.w;
-    float rr = max(r, uPix * distance(w.xyz, uEye) * 0.6);
+    float rr = max(r, uPix * uPxScale * distance(w.xyz, uEye) * 0.6);
     w.xyz += N * rr;
     vThin = r / rr;
   } else if (id == 31) {
-    // 远处的轮廓灯保持约一像素宽，天际线的灯线才不会断续
-    w.xyz += N * max(uPix * distance(w.xyz, uEye) * 0.42 - 0.1, 0.0);
+    // 远处的轮廓灯保持约一像素宽（按 1080p 折算），天际线的灯线才不会断续。aCol.a 是灯管半径
+    w.xyz += N * max(uPix * uPxScale * distance(w.xyz, uEye) * 0.42 - aCol.a, 0.0);
   }
   vP = w.xyz;
   vLp = position;
   vN = N;
   vUv = uv;
   vDat = aDat;
+  vHub = aCol.a;
   vec3 c = aCol.rgb;
   vCol = c * c * (c * 0.305306 + 0.682171) + c * 0.012523;
   gl_Position = uVP * w;
@@ -55,11 +58,14 @@ in vec2 vUv;
 in vec3 vCol;
 in vec3 vLp;
 flat in vec4 vDat;
+flat in float vHub; // 所属楼栋的中轴 x
 in float vThin;
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oG;
 uniform float uMirror;
 uniform float uKick;
+/** 表面的湿滑/金属程度，存进几何缓冲第 4 分量的负半轴：颜料核飞过时，合成通道据此给高光和勾边 */
+float gGloss = 0.12;
 
 /** 素描世界的光：冷月光从巷尾斜上方来，只用来决定铅笔的疏密 */
 float sketchLight(vec3 N) {
@@ -76,7 +82,7 @@ void emit(vec3 col, vec3 N, float tone) {
     return;
   }
   oC = vec4(col, tone);
-  oG = vec4(octEnc(N), dist, 0.0);
+  oG = vec4(octEnc(N), dist, -gGloss);
 }
 vec3 shade(vec3 P, vec3 N, vec3 V, vec3 alb, float rough, float f0, float wet) {
   vec3 E, L, Lc;
@@ -161,6 +167,7 @@ void main() {
     }
     rough = mix(rough, 0.3, drip);
     wet = 0.55 + 0.6 * drip;
+    gGloss = 0.10 + 0.35 * drip;
     tone = 0.80 - 0.34 * drip - 0.22 * (1.0 - n) - 0.12 * (1.0 - smoothstep(0.0, 1.2, vUv.y));
   } else if (id == 4) {
     // 金属管/支架：锈斑 + 湿亮条
@@ -169,6 +176,7 @@ void main() {
     rough = mix(0.34, 0.7, rust);
     f0 = mix(0.3, 0.05, rust);
     wet = 1.0;
+    gGloss = 1.0 - 0.65 * rust;
     tone = 0.58 - 0.2 * rust;
   } else if (id == 9) {
     if (vDat.z < 0.5) {
@@ -489,6 +497,7 @@ void main() {
       float tag = smoothstep(0.62, 0.65, fbm2(vUv * vec2(1.6, 2.2) + seed * 5.0)) * step(0.5, h1(seed));
       alb = mix(alb, h32(vec2(seed * 31.0, 2.0)) * 0.5, tag * 0.7);
       tone = 0.6 + 0.2 * sin(k * 6.2832) * fade - 0.25 * tag;
+      gGloss = 0.85;
     } else if (vDat.z > 1.5) {
       float k = vUv.x / 0.12;
       vec3 T = abs(N.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), N)); // 风管顶、底面不能拿竖直方向叉乘
@@ -496,6 +505,7 @@ void main() {
       float rust = smoothstep(0.52, 0.78, fbm2(vUv * vec2(3.0, 0.7) + seed));
       alb = mix(alb, vec3(0.16, 0.06, 0.025), rust);
       tone = 0.62 + 0.14 * sin(k * 6.2832) - 0.25 * rust;
+      gGloss = 0.9 - 0.6 * rust;
     } else {
       tone = 0.5;
     }
@@ -534,6 +544,7 @@ void main() {
     lightAt(vP - N * 0.6, -N, E, L, Lc);
     back = alb * E * 0.3;
     rough = vDat.z > 2.5 ? 0.3 : 0.55;
+    gGloss = vDat.z > 2.5 ? 0.7 : 0.45;
     tone = 0.3 + 0.55 * lum(alb) + 0.12 * cos(k);
   }
   vec3 c = shade(vP, N, V, alb * 0.85, rough, 0.04, wet) + back;
@@ -572,6 +583,7 @@ void main() {
   }
   if (ign(gl_FragCoord.xy, 3.0) >= a) discard;
   vec3 c = shade(vP, N, V, alb, 0.5, 0.05, 0.5);
+  gGloss = id == 7 ? 0.6 : 0.1;
   if (id == 16) {
     vec3 E, L, Lc;
     lightAt(vP - N * 0.8, -N, E, L, Lc);
@@ -589,6 +601,7 @@ void main() {
   if (id == 10) {
     if (vThin < 0.999 && ign(gl_FragCoord.xy, 5.0) > vThin * 1.4) discard;
     vec3 c = shade(vP, N, V, vCol, 0.4, 0.05, 0.4);
+    gGloss = 0.55;
     emit(c, N, 0.08);
     return;
   }

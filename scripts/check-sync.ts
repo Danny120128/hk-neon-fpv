@@ -1,7 +1,8 @@
 /**
  * 卡点自检：npm run check:sync [成片.mp4]
  *
- *  1. 运镜：镜头真正穿过横梁、巴士夹缝、竹棚、双塔、灯门，以及甩头转得最快的那一帧，离音频检测出的重拍差几帧
+ *  1. 运镜与灯光：镜头真正穿过横梁、巴士夹缝、竹棚、双塔，以及甩头转得最快的那一帧，离音频检测出的重拍差几帧；
+ *     维港段 8 个八分音的天际线光波必须在命中帧当帧起步（0 帧误差）
  *  2. 画面：解码成片，量每一帧亮度、饱和度与高光的跃升，重拍处的最大跃升必须落在 ±1 帧内
  *
  * 障碍物的位置直接从场景的碰撞盒与车流方程取，不看航线关键帧表——表里写对了、场景没对上，这里会报出来。
@@ -10,9 +11,10 @@
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import {cameraAt, positionAt} from '../src/film/path';
+import {WAVES, waveIndex} from '../src/film/show';
 import {FPS, FRAMES, SHUTTER, beatFrame} from '../src/film/timeline';
 import {buildCentral} from '../src/world/central';
-import {V3, clamp, sub} from '../src/world/math';
+import {V3, clamp} from '../src/world/math';
 import {buildCity} from '../src/world/street';
 import {TRAFFIC, moverZ} from '../src/world/vehicles';
 import {World} from '../src/world/world';
@@ -49,29 +51,23 @@ for (let f = beatFrame(12); f < beatFrame(14.5); f++) {
 }
 moves.push(['甩头转到最快', beatFrame(13), fastest.f]);
 
-// 灯门：倒飞时从机身两侧退进画面，数第一根灯桩真正进画的那一帧
-const gates = boxes('beacon');
-for (let i = 0; i < gates.length; i += 2) {
-  const seen = (t: number): boolean => {
-    const c = cameraAt(t);
-    const ty = Math.tan(c.fov / 2);
-    return gates.slice(i, i + 2).some((b) => [0.3, 0.6, 0.95].some((k) => {
-      const d = sub([(b.min[0] + b.max[0]) / 2, b.max[1] * k, (b.min[2] + b.max[2]) / 2], c.pos);
-      const z = dot(d, c.fwd);
-      return z > 0.2 && Math.abs(dot(d, c.up)) < z * ty && Math.abs(dot(d, c.right)) < (z * ty * 16) / 9;
-    }));
-  };
-  const beat = beatFrame(13.5 + i / 4);
-  moves.push([`第 ${i / 2 + 1} 道灯门进画`, beat, first(beat - 12, beat + 12, seen)]);
-}
+// 天际线光波：8 个八分音各起一道，命中帧的快门一打开就必须已经起步
+const waves: Row[] = WAVES.map((_, i) => {
+  const beat = beatFrame(13 + i / 2);
+  return [`第 ${i + 1} 道光波起步（第 ${13 + i / 2} 拍）`, beat, first(beat - 9, beat + 9, (t) => waveIndex(t) >= i)];
+});
 
 let bad = 0;
-console.log('运镜');
-for (const [name, beat, frame] of moves) {
-  const ok = Math.abs(frame - beat) <= 2;
-  if (!ok) bad++;
-  console.log(`  ${ok ? '✔' : '✘'} 重拍 f${beat}  ${name} f${frame}（${frame - beat >= 0 ? '+' : ''}${frame - beat}）`);
-}
+const report = (title: string, rows: Row[], tol: number): void => {
+  console.log(title);
+  for (const [name, beat, frame] of rows) {
+    const ok = Math.abs(frame - beat) <= tol;
+    if (!ok) bad++;
+    console.log(`  ${ok ? '✔' : '✘'} 重拍 f${beat}  ${name} f${frame}（${frame - beat >= 0 ? '+' : ''}${frame - beat}）`);
+  }
+};
+report('运镜', moves, 2);
+report('光波', waves, 0);
 
 const file = process.argv[2];
 if (file) {

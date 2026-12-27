@@ -89,6 +89,7 @@ uniform float uLinearOut;
 uniform float uFlash;
 uniform float uStreak;
 uniform float uContrast;
+uniform vec4 uHalo;   // 八分音的广角边缘微光晕：颜色（已乘强度）+ 光晕中心的画面高度
 
 vec3 aces(vec3 x) {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -121,6 +122,9 @@ void main() {
   hdr *= uExposure * (1.0 + uFlash);
   // 镜头暗角只压彩色世界，画纸有自己的暗部
   hdr *= 1.0 - uVig * smoothstep(0.12, 0.95, r2);
+  // 光波起拍的一瞬，广角镜头左右边缘各泛起一抹微光；很淡，只在暗部看得出来
+  float ed = smoothstep(0.46, 1.04, abs(q.x) * 2.0), eh = (vUv.y - uHalo.w) / 0.36;
+  hdr += uHalo.rgb * ed * ed * (0.25 + 0.75 * exp(-eh * eh));
   // 以 18% 灰为支点的对数反差：暗部沉下去，灯火不动
   hdr = pow(max(hdr, 0.0) / 0.18, vec3(uContrast)) * 0.18;
   vec3 c = tonemap(hdr);

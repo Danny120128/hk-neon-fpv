@@ -3,11 +3,12 @@ import {STREET_SHIFT, WINDOW_VIEW, cafeCamera} from '../film/cafe';
 import {CameraState, FROZEN_AT, cameraAt, cityTime} from '../film/path';
 import {SignBoard, ambientGain} from '../film/signs';
 import {BPM, FPS, KICK_TIMES, SHUTTER, T, clap, downbeat, kick, samplesForFrame} from '../film/timeline';
-import {BEAMS, FIRE_FROM, SHELLS, buildStars, fireGlow} from '../film/show';
-import {TRAIL, WAVE_ORIGIN, buildSpray, cometAt, cometState, waveUniform} from '../film/wave';
+import {BEAMS, FIRE_FROM, SHELLS, WAVES, buildStars, fireGlow, waveGain, waveIndex} from '../film/show';
+import {ARRIVAL, TRAIL, WAVE_ORIGIN, buildEmbers, buildSpray, cometAt, cometState, waveUniform} from '../film/wave';
 import {BEAM_FRAG, BEAM_VERT, FIREWORK_FRAG, FIREWORK_VERT} from '../glsl/air';
 import {BOKEH_FRAG, CAFE_FRAG} from '../glsl/cafe';
 import {COMPOSITE_FRAG, FULLSCREEN_VERT, MIRROR_SKY_FRAG} from '../glsl/composite';
+import {EMBER_FRAG, EMBER_VERT} from '../glsl/front';
 import {PAINT_FRAG, PAINT_VERT} from '../glsl/paint';
 import {ACCUM_FRAG, DOWN_FRAG, FINAL_FRAG, STREAK_FRAG, UP_FRAG} from '../glsl/post';
 import {RAIN_FRAG, RAIN_VERT, SPLASH_FRAG, SPLASH_VERT} from '../glsl/rain';
@@ -17,7 +18,7 @@ import {V3, cross, keyed, norm, smooth, sub} from '../world/math';
 import {Rng} from '../world/rng';
 import {CityScene} from './city';
 import {Culler, Pass, Uniforms, dataTex, halton, target, viewProj} from './gl';
-import {makeNoise} from './noise';
+import {makeBlue, makeNoise} from './noise';
 
 export interface FilmOptions {
   width: number;
@@ -91,6 +92,7 @@ export class Film {
   private rain: THREE.Scene;
   private splash: THREE.Scene;
   private spray: THREE.Scene;
+  private embers: THREE.Scene;
   private beams: THREE.Scene;
   private fire: THREE.Scene;
   private vp = new THREE.Matrix4();
@@ -123,7 +125,7 @@ export class Film {
     const vu = volumeUniforms();
     const v3 = (a: number[]): THREE.Vector3 => new THREE.Vector3(a[0], a[1], a[2]);
     this.u = {
-      uNoise: {value: makeNoise()},
+      uNoise: {value: makeNoise()}, uBlue: {value: makeBlue()},
       uTime: {value: 0}, uSub: {value: 0}, uEye: {value: new THREE.Vector3()},
       uVP: {value: new THREE.Matrix4()}, uInvVP: {value: new THREE.Matrix4()}, uVPmir: {value: new THREE.Matrix4()},
       uPix: {value: 0.001}, uRes: {value: new THREE.Vector2(this.w, this.h)}, uPxScale: {value: this.h / 1080},
@@ -133,7 +135,7 @@ export class Film {
       uSMin: {value: v3(vu.sMin)}, uSSize: {value: v3(vu.sSize)}, uSN: {value: v3(vu.sN)}, uSOx: {value: vu.sOx},
       uVolDim: {value: new THREE.Vector3(VOL.w, VOL.h, VOL.d)},
       uAmb: {value: new THREE.Vector3()}, uLightGain: {value: 1}, uKick: {value: 0}, uBeat: {value: 0},
-      uWave: {value: new THREE.Vector4(...WAVE_ORIGIN, -1)}, uWaveSoft: {value: 0.05}, uImpact: {value: -1}, uHit: {value: 0},
+      uWave: {value: new THREE.Vector4(...WAVE_ORIGIN, -1)}, uArr: {value: ARRIVAL}, uWaveV: {value: 0}, uImpact: {value: -1}, uHit: {value: 0},
       uAtlas: {value: null}, uSignTex: {value: null},
       uSky: {value: new THREE.Vector4(1, 1, 0, 0)},
       tC: {value: null}, tG: {value: null},
@@ -142,7 +144,7 @@ export class Film {
       uFogA: {value: new THREE.Vector4(0.02, 0.0005, 0.006, 1)}, uFogCol: {value: new THREE.Vector3()}, uFogB: {value: new THREE.Vector4()}, uFogK: {value: 0}, uShell: {value: 0}, uPaper: {value: 1},
       uVP0: {value: this.vpSub[0]}, uVP1: {value: this.vpSub[1]}, uT: {value: new THREE.Vector3()}, uT0: {value: T.drop},
       uVPa: {value: new THREE.Matrix4()}, uVPb: {value: new THREE.Matrix4()}, uTf: {value: new THREE.Vector3()},
-      uPulse: {value: new THREE.Vector4()}, uIgn: {value: new THREE.Vector4(-7, 20, -60, 0)}, uSince: {value: 9}, uKow: {value: new THREE.Vector4()},
+      uPulse: {value: new THREE.Vector4()}, uIgn: {value: new THREE.Vector4(-7, 20, -60, 0)}, uSince: {value: 9}, uKow: {value: new THREE.Vector4()}, uSkyline: {value: new THREE.Vector4(-99, -99, 0, 0)},
       uWet: {value: 1}, uBoat: {value: [0, 1, 2].map(() => new THREE.Vector4())}, uBoatK: {value: BOATS.slice(0, 3).map((b) => b.scale ?? 1)}, uBeams: {value: 0},
       uShellP: {value: SHELLS.map((x) => new THREE.Vector4(...x.p, x.t))}, uShellC: {value: SHELLS.map((x) => new THREE.Vector4(...x.col, x.r))}, uShellK: {value: SHELLS.map((x) => new THREE.Vector4(...x.core, x.kind + x.rise * 0.5))}, uFire: {value: 0},
       uBoxC: {value: new THREE.Vector3()}, uBox: {value: new THREE.Vector3(34, 20, 34)}, uWind: {value: new THREE.Vector3(0.9, -9.2, 0.7)}, uRainGain: {value: 1},
@@ -191,32 +193,36 @@ export class Film {
     this.pUp = new Pass(FULLSCREEN_VERT, UP_FRAG, {tA: {value: null}, tB: {value: null}, uTexel: {value: new THREE.Vector2()}, uMix: {value: 1}, uTint: {value: new THREE.Vector3(1, 1, 1)}});
     this.pStreak = new Pass(FULLSCREEN_VERT, STREAK_FRAG, {tA: {value: null}, uTexel: {value: new THREE.Vector2()}, uFirst: {value: 0}});
     this.pFinal = new Pass(FULLSCREEN_VERT, FINAL_FRAG, {
-      tHdr: {value: null}, tSk: {value: null}, tBloom: {value: null}, tStreak: {value: null}, uNoise: this.u.uNoise,
+      tHdr: {value: null}, tSk: {value: null}, tBloom: {value: null}, tStreak: {value: null}, uNoise: this.u.uNoise, uBlue: this.u.uBlue,
       uRes: this.u.uRes, uPxScale: this.u.uPxScale, uExposure: {value: 1}, uBloom: {value: 0.1}, uFrame: {value: 0},
-      uGrain: {value: 0.03}, uVig: {value: 0.5}, uCa: {value: 0.0035}, uLinearOut: {value: 0}, uFlash: {value: 0}, uContrast: {value: 1}, uStreak: {value: 1},
+      uGrain: {value: 0.03}, uVig: {value: 0.5}, uCa: {value: 0.0035}, uLinearOut: {value: 0}, uFlash: {value: 0}, uContrast: {value: 1}, uStreak: {value: 1}, uHalo: {value: new THREE.Vector4(0, 0, 0, 0.45)},
     });
     this.rain = this.particles(RAIN_VERT, RAIN_FRAG, DROP_BAND.rain, 0xa11ce);
     this.splash = this.particles(SPLASH_VERT, SPLASH_FRAG, DROP_BAND.splash, 0xb0b0);
     const sp = buildSpray();
     this.spray = this.instanced(PAINT_VERT, PAINT_FRAG, sp.count, {aA: [sp.a, 4], aB: [sp.b, 4]});
+    const em = buildEmbers();
+    this.embers = this.instanced(EMBER_VERT, EMBER_FRAG, em.count, {aA: [em.a, 4], aB: [em.b, 4]});
 
     const st = buildStars();
     this.fire = this.instanced(FIREWORK_VERT, FIREWORK_FRAG, st.count, {aSeed: [st.seed, 4], aIdx: [st.idx, 2]});
     const bo = new Float32Array(BEAMS.length * 4);
     const bd = new Float32Array(BEAMS.length * 4);
     const bc = new Float32Array(BEAMS.length * 4);
+    const ba = new Float32Array(BEAMS.length * 4);
     BEAMS.forEach((b, i) => {
       bo.set([...b.o, b.len], i * 4);
       bd.set([b.yaw, b.pitch, b.sweep, (i * 0.618) % 1], i * 4);
       bc.set([...b.col, b.group], i * 4);
+      ba.set([b.core, b.spread, b.gain, b.foot], i * 4);
     });
     // 光束沿长度细分，透视与衰减都逐段计算
     const strip: number[] = [];
     const idx: number[] = [];
-    const S = 14;
+    const S = 18;
     for (let i = 0; i <= S; i++) strip.push(i / S, -1, 0, i / S, 1, 0);
     for (let i = 0; i < S; i++) idx.push(i * 2, i * 2 + 2, i * 2 + 1, i * 2 + 1, i * 2 + 2, i * 2 + 3);
-    this.beams = this.instanced(BEAM_VERT, BEAM_FRAG, BEAMS.length, {aO: [bo, 4], aD: [bd, 4], aC: [bc, 4]}, strip, idx);
+    this.beams = this.instanced(BEAM_VERT, BEAM_FRAG, BEAMS.length, {aO: [bo, 4], aD: [bd, 4], aC: [bc, 4], aW: [ba, 4]}, strip, idx);
   }
 
   private instanced(
@@ -285,7 +291,9 @@ export class Film {
     u.uPaper.value = keyed([[T.subBoom + 0.2, 1], [T.drop - 0.012, 0.66], [T.drop, 1], [T.drop + 0.16, 0.66], [T.clap1, 0.46], [T.clap1 + 0.4, 0.32]], t);
     const street = window ? 1 : 1 - smooth(T.clap7, T.central + 0.2, t);
     u.uFogA.value.set(keyed([[T.drop, 0.007], [T.clap1, 0.011], [T.clap3, 0.015], [T.street, 0.021], [T.clap7, 0.017]], t) * street * (window ? 0.6 : 1), keyed([[T.clap7, 0.0006], [T.clap9, 0.00115], [T.clap11, 0.0010], [T.harbour, 0.0005], [T.clap13, 0.0006], [T.clap13 + 0.4, 0.0009], [T.finale, 0.00075]], t), 0.0065, window ? 0.10 : 0.26);
-    u.uFogCol.value.set(0.050, 0.032, 0.052).multiplyScalar(1 + 0.5 * downbeat(t, 0.4));
+    // 霾的颜色：街区里带一点霓虹的暖紫，出了海堤就是夜空的靛蓝
+    const sea = smooth(T.kick10, T.harbour + 0.2, t);
+    u.uFogCol.value.set(0.050 - 0.028 * sea, 0.032 - 0.006 * sea, 0.052 + 0.002 * sea).multiplyScalar(1 + 0.5 * downbeat(t, 0.4));
     const fire = fireGlow(t);
     const lowFog = 1.0 + 0.45 * downbeat(t, 0.45) + 0.25 * kick(t, 0.2) + 0.25 * fire;
     u.uFogB.value.set(0.17 * lowFog, 0.082 * lowFog, 0.105 * lowFog, window || t < T.clap7 ? 0 : 20);
@@ -299,7 +307,10 @@ export class Film {
     // 第 4 小节第一拍：九龙通电 + 探照灯齐射，机头转回港岛后收掉
     const kx = t - T.harbour;
     const kow = kx < 0 ? 0 : 1 - smooth(T.clap13 + 0.4, T.clap13 + 0.75, t);
-    u.uKow.value.set(kx < 0 ? 0 : 300 * (1 - Math.exp(-kx / 0.03)) + 2600 * kx, kow * (1 + 0.9 * downbeat(t, 0.25)), kow * smooth(0, 0.05, kx), 0);
+    u.uKow.value.set(kx < 0 ? 0 : 620 * (1 - Math.exp(-kx / 0.035)) + 2600 * kx, kow * (1 + 0.9 * downbeat(t, 0.25)), kow * smooth(0, 0.05, kx), 0);
+    // 天际线光波：最近两个八分音各自的起步时刻，走到哪一栋由着色器按子帧时刻算
+    const wi = waveIndex(t);
+    u.uSkyline.value.set(wi < 0 ? -99 : WAVES[wi], wi < 1 ? -99 : WAVES[wi - 1], Math.max(wi, 0), waveGain(wi));
     u.uBeams.value = smooth(T.kick10, T.kick10 + 0.05, t) * keyed([[T.kick10, 0.55], [T.clap13, 0.75], [T.finale, 1.0]], t);
   }
 
@@ -323,10 +334,11 @@ export class Film {
     // 波前一帧能冲出半米：让它在一次曝光里只走四分之一的路，火边才咬得住，镜头自身的运动模糊不受影响
     const tf = clock(frame / FPS);
     u.uWave.value.w = waveUniform(tf + (t - tf) * 0.25);
+    u.uWaveV.value = t > T.drop && u.uWave.value.w > 0 && u.uWave.value.w < 400 ? waveUniform(tf + (clock(ts + dt / 2) - tf) * 0.25) - waveUniform(Math.max(T.drop + 1e-4, tf + (clock(ts - dt / 2) - tf) * 0.25)) : 0;
     u.uImpact.value = t >= T.drop && t < T.drop + 1.6 ? t - T.drop : -1;
     u.uHit.value = t >= T.drop && t < T.drop + 0.5 ? Math.exp(-(t - T.drop) / 0.075) : 0;
     const comet = cometState(t);
-    u.uComet.value.set(comet?.glow ?? 0, comet?.r ?? 0, comet?.punch ?? 0, 0);
+    u.uComet.value.set(comet?.glow ?? 0, comet?.r ?? 0, comet?.punch ?? 0, comet?.near ?? 0);
     if (comet) {
       comet.pts.forEach((p, k) => u.uTrail.value[k].set(...p, comet.run[k]));
       u.uCometV.value.set(...comet.dir);
@@ -410,6 +422,7 @@ export class Film {
     r.render(this.rain, this.cam);
     if (t >= T.drop && t < T.drop + 1.6) r.render(this.splash, this.cam);
     if (t > T.paint - 0.2 && t < T.drop + 0.6) r.render(this.spray, this.cam);
+    if (t >= T.drop && t < T.clap1 + 1.6) r.render(this.embers, this.cam);
     this.air(t, false);
   }
 
@@ -477,6 +490,9 @@ export class Film {
     f.uStreak.value = keyed([[T.drop, 0.12], [T.drop + 0.3, 0.6], [T.street, 1], [T.harbour, 0.7], [T.finale - 0.1, 0.35]], t);
     f.uContrast.value = mode === 'cafe' ? 1 : keyed([[T.clap7, 1], [T.central, 1.08], [T.harbour, 1.1], [T.finale, 1.2]], t);
     f.uVig.value = mode === 'cafe' ? 0.42 : 0.5;
+    const wi = waveIndex(t);
+    const halo = mode === 'cafe' || wi < 0 ? 0 : 0.050 * waveGain(wi) * Math.exp(-(t - WAVES[wi]) / 0.085);
+    f.uHalo.value.set(...(wi % 2 ? [0.44 * halo, 0.74 * halo, halo] : [halo, 0.72 * halo, 0.42 * halo]) as [number, number, number], 0.45);
     if (mode === 'cafe') {
       f.uExposure.value = 1;
       f.uFlash.value = 0;
@@ -581,7 +597,7 @@ export class Film {
     const cells = this.city.cafeCells;
     this.pBokeh = new Pass(FULLSCREEN_VERT, BOKEH_FRAG, {tA: {value: null}, uRad: {value: new THREE.Vector2()}, uBoost: {value: 0}});
     this.pCafe = new Pass(FULLSCREEN_VERT, CAFE_FRAG, {
-      uNoise: this.u.uNoise, uTime: {value: 0}, uSub: {value: 0}, uEye: v3(),
+      uNoise: this.u.uNoise, uBlue: this.u.uBlue, uTime: {value: 0}, uSub: {value: 0}, uEye: v3(),
       uAtlas: this.u.uAtlas, tCard: {value: this.rtCard.texture}, tBokA: {value: this.rtBok[1].texture}, tBokB: {value: this.rtBok[2].texture},
       uCP: v3(), uCR: v3(), uCU: v3(), uCF: v3(), uCL: {value: new THREE.Vector4()}, uJit: {value: new THREE.Vector2()},
       uRes: {value: new THREE.Vector2(w, h)}, uLit: {value: 0}, uOutTan: {value: 1},

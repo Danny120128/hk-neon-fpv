@@ -1,7 +1,6 @@
 import {V3} from '../world/math';
 import {Rng, hash} from '../world/rng';
-import {NEON} from '../world/world';
-import {BPM, T} from './timeline';
+import {BPM, T, beatTime} from './timeline';
 
 /**
  * 最后一击的焰火。三枚大弹拖着火尾从海面升空，与 T.finale 的底鼓同帧起爆，其余按十六分音符（0.163s）跟进；
@@ -61,25 +60,54 @@ export const buildStars = (): {seed: Float32Array; idx: Float32Array; count: num
   return {seed, idx, count: n};
 };
 
-/** 楼顶射向夜空的光柱：从灯具口径慢慢扩散，靠雨雾显形，越远越淡 */
-export interface Beam {o: V3; yaw: number; pitch: number; sweep: number; col: V3; group: number; len: number}
+/**
+ * 天际线光波：甩头回望之后的 8 个八分音（第 13 拍到第 16.5 拍）。每一拍从画面正中起步，
+ * 两岸的立面逐栋被点亮、向两侧推开。时刻直接取节拍表，与别的爆点同源。
+ */
+export const WAVES: number[] = Array.from({length: 8}, (_, i) => beatTime(13 + i / 2));
+/** 光波推进速度（米/秒）与正中先亮的半宽（米）：一个八分音正好从画面正中走到画外 */
+export const WAVE_SPEED = 1150;
+export const WAVE_CORE = 42;
+/** t 时刻已经起步的最后一道光波，-1 表示还没有 */
+export const waveIndex = (t: number): number => WAVES.reduce((n, x, i) => (x <= t ? i : n), -1);
+/** 每道光波的强度：整拍重、反拍轻，最后一击最重 */
+export const waveGain = (i: number): number => (i < 0 ? 0 : i === 6 ? 1.3 : i === 7 ? 0.75 : i % 2 ? 0.8 : 1);
+
+/**
+ * 射向夜空的光柱。每一束单独布光：倾角、口径、扩散角、亮度、色温、底部渐隐长度都不一样，
+ * 不成对、不对称；颜色只在暖白、淡青、浅金之间微微偏移。
+ * group：1/2 随底鼓 / 拍掌呼吸  3 九龙沿岸  4/5 光波起拍时一闪而过的激光扇面（偶数拍 / 奇数拍）
+ */
+export interface Beam {o: V3; yaw: number; pitch: number; sweep: number; col: V3; group: number; len: number; core: number; spread: number; gain: number; foot: number}
 export const BEAMS: Beam[] = (() => {
+  const D = Math.PI / 180;
+  const warm: V3 = [1, 0.885, 0.74];
+  const cyan: V3 = [0.62, 0.86, 1];
+  const gold: V3 = [1, 0.79, 0.47];
+  const ice: V3 = [0.80, 0.91, 1];
   const out: Beam[] = [];
-  const src: V3[] = [[-96, 246, -296], [62, 200, -246], [-176, 193, -262], [206, 216, -262], [100, 166, -226], [-134, 124, -300], [300, 97, -300], [-300, 93, -300]];
-  const tint: V3[] = [[0.70, 0.85, 1], [1, 0.84, 0.64], [0.34, 0.70, 1], [0.78, 0.90, 1], [1, 0.42, 0.66]];
-  src.forEach((o, i) => {
-    for (let k = 0; k < 2; k++) {
-      out.push({
-        o, yaw: (k ? 1 : -1) * (0.15 + 0.80 * hash(i, k, 5)) + 0.7 * (hash(i, 7) - 0.5), pitch: 0.66 + 0.62 * hash(i, k, 9), sweep: (hash(i, k, 11) - 0.5) * 0.7,
-        col: tint[(i * 2 + k * 3) % tint.length], group: 1 + ((i + k) % 2), len: 230 + 200 * hash(i, k, 13),
-      });
-    }
-  });
-  // 九龙沿岸的探照灯：冲出海堤的重拍齐射，照亮整片海面
-  for (let i = 0; i < 18; i++) {
-    const x = -640 + i * 74 + (hash(i, 21) - 0.5) * 30;
-    const col = i % 3 === 0 ? NEON.cyan : i % 3 === 1 ? NEON.magenta : NEON.blue;
-    out.push({o: [x, 34 + 40 * hash(i, 23), -1185], yaw: (hash(i, 25) - 0.5) * 1.3, pitch: 0.62 + 0.62 * hash(i, 27), sweep: (hash(i, 29) - 0.5) * 0.9, col, group: 3, len: 560});
+  // yaw 向 +X（回望时的画面左侧）为正；pitch 是仰角
+  const add = (o: V3, yaw: number, pitch: number, sweep: number, col: V3, group: number, len: number, core: number, spread: number, gain: number, foot: number): void => {
+    out.push({o, yaw: yaw * D, pitch: pitch * D, sweep: sweep * D, col, group, len, core, spread, gain, foot});
+  };
+  add([-96, 247, -296], -34, 72, 9, warm, 1, 360, 1.7, 0.042, 1.00, 42); //  国金二期：一束宽的，偏西
+  add([-90, 246, -300], 63, 55, -13, cyan, 2, 300, 0.8, 0.019, 0.46, 24); //  同一屋顶另一束细的，压得更低
+  add([206, 217, -262], 17, 81, 6, gold, 2, 330, 1.2, 0.030, 0.80, 30); //    中环广场：近乎直立
+  add([62, 201, -246], -21, 61, 11, ice, 1, 380, 0.7, 0.017, 0.60, 22); //    中银：又细又长
+  add([100, 167, -226], 52, 48, -8, warm, 1, 260, 2.2, 0.058, 0.72, 52); //   长江中心：宽而低
+  add([-176, 194, -262], -61, 59, 10, cyan, 2, 320, 1.3, 0.034, 0.74, 34);
+  add([300, 98, -300], 29, 67, 7, cyan, 2, 300, 2.0, 0.050, 0.55, 48); //     东翼
+  add([-300, 94, -300], -9, 77, -5, warm, 1, 280, 1.5, 0.039, 0.52, 40); //   西翼
+  add([-298, 93, -302], 44, 50, 14, gold, 2, 210, 0.7, 0.021, 0.30, 20);
+  // 激光扇面：两处屋顶轮流，每次七线，由密到疏
+  for (const [g, o, base, dir] of [[4, [-93, 246, -302], -8, 1], [5, [206, 217, -268], 6, -1]] as [number, V3, number, number][]) {
+    for (let i = 0; i < 7; i++) add(o, base + dir * (i - 3) * 9.5 + dir * i * i * 0.5, 38 + i * 2.2, dir * 26, [0.56, 0.90, 0.96], g, 440, 0.22, 0.0032, 0.155, 30);
+  }
+  // 九龙沿岸：冲出海堤的重拍一起亮，同样只用冷暖白，疏密、粗细、倾角各不相同
+  for (let i = 0; i < 11; i++) {
+    const x = -470 + i * 96 + (hash(i, 21) - 0.5) * 70;
+    const col = [cyan, ice, warm, cyan, gold][i % 5];
+    add([x, 46 + 60 * hash(i, 23), -1130 - 40 * hash(i, 33)], (hash(i, 25) - 0.5) * 84, 44 + 38 * hash(i, 27), (hash(i, 29) - 0.5) * 44, col, 3, 380 + 220 * hash(i, 31), 1.6 + 2.4 * hash(i, 35), 0.030 + 0.034 * hash(i, 37), 1.1 + 1.0 * hash(i, 39), 70);
   }
   return out;
 })();

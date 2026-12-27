@@ -25,9 +25,8 @@ export const waveUniform = (t: number): number => {
   return r > 260 ? 1000 : r;
 };
 
-/** 冲击波到达某点的时刻（二分求逆） */
-export const waveArrival = (p: V3): number => {
-  const d = len(sub(p, WAVE_ORIGIN));
+/** 前沿平均半径走到 d 米的时刻（二分求逆） */
+const arrivalAt = (d: number): number => {
   let a = T.drop;
   let b = T.clap1 + 4;
   for (let i = 0; i < 28; i++) {
@@ -36,6 +35,28 @@ export const waveArrival = (p: V3): number => {
     else b = m;
   }
   return b;
+};
+/** 冲击波到达某点的时刻 */
+export const waveArrival = (p: V3): number => arrivalAt(len(sub(p, WAVE_ORIGIN)));
+/** 半径每增加 1 米对应的到达时刻：火星在顶点着色器里据此反查自己是什么时候被点着的 */
+export const ARRIVAL: number[] = Array.from({length: 64}, (_, i) => arrivalAt(i));
+
+/** 前沿沿途迸出的火星：出生点撒在墙面、地面和半空的雨雾里，出生时刻由着色器按前沿的真实形状推出 */
+export const buildEmbers = (): {a: Float32Array; b: Float32Array; count: number} => {
+  const count = 9000;
+  const rng = new Rng(0xe3be5);
+  const a = new Float32Array(count * 4);
+  const b = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    const x = rng.range(20, 66);
+    const kind = rng.f();
+    const side = rng.f() < 0.5 ? -1 : 1;
+    const p: V3 = kind < 0.46 ? [x, 0.1 + 6.2 * rng.f() ** 1.4, side * 2.52] : kind < 0.72 ? [x, 0.04, rng.range(-2.6, 2.6)] : [x, rng.range(0.3, 5.5), rng.range(-2.3, 2.3)];
+    const n: V3 = kind < 0.46 ? [0, 0, -side] : kind < 0.72 ? [0, 1, 0] : [0, 0, 0];
+    a.set([...p, rng.f()], i * 4);
+    b.set([...n, rng.f()], i * 4);
+  }
+  return {a, b, count};
 };
 
 /**
@@ -70,6 +91,8 @@ export interface Comet {
   r: number;
   /** 点燃冲量 0..1 */
   punch: number;
+  /** 投在两侧墙面、雨棚、管线上的近场光 */
+  near: number;
   dir: V3;
   pts: V3[];
   /** 各点的累计航程（米）：尾迹的纹理钉在空间里，而不是跟着核跑 */
@@ -106,7 +129,9 @@ export const cometState = (t: number): Comet | null => {
   const live = t < T.drop ? 1 : Math.exp(-(t - T.drop) / 0.09);
   const glow = (keyed([[T.paint - 0.12, 0], [T.paint, 0.9], [T.subBoom - 0.01, 0.95], [T.subBoom, 1.15], [T.drop, 1.45]], t) + 0.9 * ignite + 0.35 * pulse) * live;
   const r = t < T.drop ? 0.34 + 0.08 * smooth(T.subBoom, T.drop, t) + 0.11 * ignite + 0.04 * pulse : 0;
-  return {glow, r, punch: ignite, dir: norm(sub(cometAt(Math.min(t, T.drop - 0.004) + 0.003), cometAt(Math.min(t, T.drop - 0.004) - 0.003))), pts, run};
+  // 白纸起稿那半秒（第 0–15 帧）不碰；第一记拍掌颜料核掠进画面，墙面才开始接它的光
+  const near = 1.75 * smooth(T.paint - 0.05, T.paint + 0.12, t) * live;
+  return {glow, r, punch: ignite, near, dir: norm(sub(cometAt(Math.min(t, T.drop - 0.004) + 0.003), cometAt(Math.min(t, T.drop - 0.004) - 0.003))), pts, run};
 };
 
 /** 核上甩落的飞沫 */

@@ -1,4 +1,5 @@
 import {CARD, CARD_FRAME, GLASS} from '../film/cafe';
+import {T} from '../film/timeline';
 import {COMMON} from './common';
 
 const f = (x: number): string => (Number.isInteger(x) ? `${x}.0` : x.toFixed(6));
@@ -66,6 +67,7 @@ const vec3 BUN = vec3(-10.6, 0.0, 7.6);
 const vec3 LAMP = vec3(-27.0, 43.0, 31.0);
 const vec3 LAMPC = vec3(1.0, 0.60, 0.29) * 3000.0;
 
+float sq(float x) { return x * x; }
 float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
 float smax(float a, float b, float k) { return -smin(-a, -b, k); }
 float rbox(vec3 p, vec3 b, float r) { vec3 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - r; }
@@ -385,57 +387,102 @@ vec3 reflected(vec3 P, vec3 R, float blur) {
   return env(P, R, blur);
 }
 
-// ───────── 雨珠玻璃 ─────────
-/** 玻璃上那行字的中心（厘米） */
-const vec2 SIGN = vec2(12.15, 11.20);
-/** 返回 xy 法线（单位半径）、z 覆盖率、w 边缘 */
-vec4 beads(vec2 p, float cell, float keep, float seed) {
-  vec2 g = p / cell + seed * 7.31, id = floor(g), fr = fract(g) - 0.5;
-  vec3 r = h32(id + seed * 31.0);
-  // 字缝里不留水珠，笔画才一眼认得清；按水珠所在的格子判断，不会把一颗水珠切成两半
-  vec2 k = abs((id + 0.5 - seed * 7.31) * cell - SIGN);
-  if (k.x < 4.8 && k.y < 1.7) keep *= 0.06;
-  if (r.z > keep) return vec4(0.0);
-  float rad = 0.15 + 0.30 * r.x * r.x;
-  vec2 q = (fr - (vec2(r.y, h1(r.x * 91.7)) - 0.5) * (1.0 - 2.0 * rad)) / rad;
-  // 表面张力 + 重力：下圆上尖，轮廓略不规则
+// ───────── 雨窗 ─────────
+// 老唐楼临街加的双层窗：明信片靠着、写着金漆字号的是里面一层，几乎就在焦平面上；雨打在外面一层，隔着 12 厘米空气，
+// 早已离开景深。外层的弥散圆由同一枚薄透镜算出（镜头半径 × 离焦距离 / 对焦距离），水珠和水痕都是与这个圆卷积之后的
+// 解析结果——不靠撒点采样，所以任何分辨率下都是干净的软边，没有颗粒。
+const float RAINZ = GZ - 12.0;
+/** 玻璃上那行字的中心（厘米），以及它落在外层玻璃上的位置 */
+const vec2 SIGN = vec2(12.15, 11.20), SIGN2 = vec2(15.17, 11.30);
+/** 五道下淌的水痕：横向位置、镜头退出来那一刻水头的高度、速度（厘米/秒）、种子。都避开明信片和字号 */
+const vec4 TRAIL[5] = vec4[5](vec4(-20.0, 9.8, 4.0, 1.0), vec4(-15.6, 13.4, 3.5, 2.0), vec4(-7.1, 14.8, 2.8, 3.0), vec4(3.2, 14.0, 2.3, 4.0), vec4(22.2, 12.8, 3.7, 5.0));
+float trailX(vec4 k, float y) { return k.x + 0.12 * sin(y * 0.41 + k.w * 2.1) + 0.045 * sin(y * 1.6 + k.w * 4.7) + 0.018 * sin(y * 4.1 + k.w); }
+/** 水头此刻的高度。走走停停：攒够重量才往下滑一截 */
+float trailY(vec4 k) { float s = (uTime - ${f(T.release)}) * k.z; return k.y - s - 0.32 * sin(s * 2.4 + k.w * 5.0); }
+
+/** 一颗离焦的水珠叠到 c 上：半径 R 的小鱼眼与半径 C 的弥散圆卷积。里面是倒过来的街景，透着背后的颜色，边缘只比背景沉一点 */
+vec3 drop(vec3 c, vec2 q, float R, float C, vec3 dir) {
+  // 表面张力 + 重力：下圆上尖
   q.y *= q.y > 0.0 ? 0.80 : 1.06;
-  q.x *= 1.0 + 0.22 * max(q.y, 0.0);
-  q += (vec2(vnoise(p * 3.1 + seed), vnoise(p * 3.1 + 40.0 + seed)) - 0.5) * 0.35;
+  q.x *= 1.0 + 0.20 * sat(q.y / R);
   float d = length(q);
-  return d < 1.0 ? vec4(q, 1.0, d) : vec4(0.0);
+  if (d >= R + C) return c;
+  float A = smoothstep(R + C, abs(R - C) * 0.9, d) * min(1.0, sq(R / C));
+  // 离焦之后看不清里面的街景，只剩一团透亮的颜色：倒像，所以上暗下亮
+  vec2 n = q / (R + C);
+  float k = length(n), sharp = R / (R + C);
+  vec3 sky = outside(normalize(vec3(dir.xy * 0.35 + vec2(0.0, 0.20), -1.0)), 0.9), road = outside(normalize(vec3(dir.xy * 0.35 - vec2(0.0, 0.18), -1.0)), 0.9);
+  vec3 w = mix(c, mix(sky, road, smoothstep(-0.75, 0.75, n.y)), 0.34);
+  w *= (1.0 - 0.36 * sharp * smoothstep(0.10, 1.0, k)) * (1.0 - 0.20 * n.y);
+  // 顶上一点柔和的高光：室内吊灯
+  float h2r = sq(0.36 * R), hv = h2r + 0.42 * C * C;
+  vec2 hq = q - vec2(-0.06, 0.32) * R;
+  w += vec3(1.0, 0.83, 0.64) * 0.34 * h2r / hv * exp(-dot(hq, hq) / hv);
+  return mix(c, w, A);
 }
-vec4 runners(vec2 p, float t, float W, float seed, out float wipe) {
-  wipe = 0.0;
-  float id = floor(p.x / W + seed * 0.37);
-  float cx = (id - seed * 0.37 + 0.5) * W;
-  float a = h1(id * 1.7 + seed), b = h1(id * 3.1 + seed + 5.0), c = h1(id * 5.3 + seed + 9.0);
-  if (c > 0.62) return vec4(0.0);
-  float speed = 2.2 + 5.5 * b, H = 25.0;
-  // 走走停停：雨珠攒够重量才往下滑
-  float s = t * speed + 0.9 * sin(t * 2.1 + a * 6.0) + a * 60.0;
-  float yh = H - mod(s, H + 6.0);
-  float run = floor(s / (H + 6.0));
-  float wig = (h1(id + run * 7.7) - 0.5) * W * 0.5;
-  float x0 = cx + wig + 0.16 * sin(p.y * 1.3 + a * 9.0) + 0.10 * sin(p.y * 3.1 + b * 5.0);
-  float xh = cx + wig + 0.16 * sin(yh * 1.3 + a * 9.0) + 0.10 * sin(yh * 3.1 + b * 5.0);
-  float r = 0.20 + 0.13 * a;
-  vec2 q = (p - vec2(xh, yh)) / r;
-  q.y *= q.y > 0.0 ? 0.52 : 1.0;
-  float d = length(q);
-  if (d < 1.0) return vec4(q, 1.0, d);
-  float up = p.y - yh;
-  if (up > 0.0) {
-    float dx = p.x - x0;
-    wipe = smoothstep(r * 1.15, r * 0.4, abs(dx)) * exp(-up * 0.10);
-    float gy = p.y / 0.62, iy = floor(gy);
-    float h = h1(iy * 1.9 + id * 13.0 + run);
-    float rr = (0.045 + 0.085 * h) * exp(-up * 0.05);
-    vec2 k = vec2(dx + (h - 0.5) * 0.16, (fract(gy) - 0.5) * 0.62) / max(rr, 0.02);
-    float dd = length(k);
-    if (dd < 1.0 && h > 0.25) return vec4(k, 1.0, dd);
+/** 一层水珠。只看最近的四格，水珠连同弥散圆都不会伸得更远 */
+vec3 beads(vec3 c, vec2 p, float cell, float keep, float seed, float C, vec3 dir) {
+  vec2 g = p / cell + seed * 7.31, o = floor(g - 0.5);
+  for (int j = 0; j < 4; j++) {
+    vec2 id = o + vec2(j & 1, j >> 1), m = (id + 0.5 - seed * 7.31) * cell;
+    vec3 r = h32(id + seed * 31.0);
+    float kp = keep * (0.35 + 0.95 * smoothstep(0.30, 0.68, vnoise(m * 0.27 + 5.0) * 0.65 + vnoise(m * 0.71 + 11.0) * 0.35));
+    // 字缝后面少留水珠，笔画才一眼认得清
+    vec2 z = abs(m - SIGN2);
+    if (z.x < 6.8 && z.y < 2.5) kp *= 0.08;
+    if (r.z > kp * 1.16) continue;
+    float rad = 0.15 + 0.30 * r.x * r.x;
+    vec2 at = (vec2(r.y, h1(r.x * 91.7)) - 0.5) * (1.0 - 2.0 * rad) * cell + m;
+    rad *= cell;
+    // 一成多的水珠是镜头退出来之后才陆续打上去的
+    if (r.z > kp) rad *= smoothstep(0.0, 0.07, uTime - ${f(T.release)} - 1.9 * h1(r.x * 57.0 + r.y));
+    // 水痕淌过的地方已经被带走了
+    for (int i = 0; i < 5; i++) if (abs(at.x - trailX(TRAIL[i], at.y)) < 0.34 + rad && at.y > trailY(TRAIL[i]) - 0.3) rad = 0.0;
+    if (rad < 0.02) continue;
+    vec2 q = p - at;
+    q += (vec2(vnoise(p * 3.1 + seed), vnoise(p * 3.1 + 40.0 + seed)) - 0.5) * 0.30 * rad;
+    c = drop(c, q, rad, C, dir);
   }
-  return vec4(0.0);
+  return c;
+}
+/** 外层玻璃：dir 是视线方向，决定窗外看到哪里；C 是这一点的弥散圆半径（厘米） */
+vec3 pane(vec2 p, vec3 dir, float C) {
+  // 室内外温差让玻璃起了一层薄雾，角落更厚，水痕划过的地方透亮
+  float mist = sat(0.10 + 0.50 * smoothstep(5.0, -1.0, p.y) + 0.35 * (fbm2(p * 0.11 + 3.0) - 0.45) + 0.25 * smoothstep(9.0, 25.0, abs(p.x - 2.0)));
+  float wipe = 0.0, thread = 0.0, tu = 0.0, hl = 0.0, yh = 0.0;
+  vec4 near = vec4(0.0);
+  for (int i = 0; i < 5; i++) {
+    vec4 k = TRAIL[i];
+    if (abs(p.x - k.x) > 1.5) continue;
+    near = k;
+    yh = trailY(k);
+    float up = p.y - yh;
+    if (up < -C) continue;
+    float dx = p.x - trailX(k, p.y), w = mix(0.120, 0.055, sat(up * 0.09)) * (0.62 + 0.76 * vnoise(vec2(p.y * 1.25, k.w * 13.0))), on = smoothstep(-C, C, up);
+    wipe = smoothstep(0.50 + C, 0.12, abs(dx)) * on;
+    tu = dx / (w + 0.7 * C);
+    thread = smoothstep(w + C, abs(w - C) * 0.9, abs(dx)) * min(1.0, 1.15 * w / C) * on * exp(-max(up, 0.0) * 0.045) * (0.50 + 0.50 * vnoise(vec2(p.y * 0.7, k.w * 7.0)));
+    float hv = sq(0.32 * w) + 0.45 * C * C;
+    hl = 0.32 * w / sqrt(hv) * exp(-sq(dx + 0.30 * w) / hv);
+  }
+  mist *= 1.0 - 0.85 * wipe;
+  vec3 c = outside(dir, mist);
+  c = mix(c, c * 0.86 + vec3(0.020, 0.013, 0.010), mist * 0.6);
+  // 水痕是一根竖着的水线：柱面透镜，把左右两侧的灯火对调着压成一条细光
+  if (thread > 0.0) {
+    vec3 w = 0.5 * (outside(normalize(vec3(dir.x + 0.24, dir.y * 0.8, dir.z)), 0.6) + outside(normalize(vec3(dir.x - 0.24, dir.y * 0.8, dir.z)), 0.6));
+    c *= 1.0 - 0.20 * thread;
+    c = mix(c, w * 1.15 + vec3(1.0, 0.82, 0.62) * 0.55 * hl, thread * exp(-tu * tu * 1.6) * 0.90);
+  }
+  c = beads(c, p, 0.44, 0.10, 3.0, C, dir);
+  c = beads(c, p, 0.84, 0.26, 2.0, C, dir);
+  c = beads(c, p, 1.52, 0.38, 1.0, C, dir);
+  if (near.w > 0.0) {
+    vec2 q = p - vec2(trailX(near, yh), yh);
+    q.y *= q.y > 0.0 ? 0.62 : 1.0;
+    c = drop(c, q, 0.25 + 0.05 * sin(near.w * 9.0), C, dir);
+  }
+  return c;
 }
 /** 四个字并排的有向距离（0.5 为轮廓） */
 float signage(vec2 q) {
@@ -443,35 +490,12 @@ float signage(vec2 q) {
   return max(max(glyphD(0, q, vec2(-1.5 * GAP, 0.0), EM), glyphD(1, q, vec2(-0.5 * GAP, 0.0), EM)),
              max(glyphD(2, q, vec2(0.5 * GAP, 0.0), EM), glyphD(11, q, vec2(1.5 * GAP, 0.0), EM)));
 }
-vec3 glass(vec3 P, vec3 rd) {
+vec3 glass(vec3 P, vec3 rd, vec3 d0) {
   vec2 p = P.xy;
-  float t = uTime, wipe, w2;
-  vec4 d = runners(p, t, 2.3, 1.0, wipe);
-  if (d.z < 0.5) { d = runners(p + vec2(0.9, 0.0), t * 0.8, 3.4, 4.0, w2); wipe = max(wipe, w2); }
-  float crowd = 0.35 + 0.95 * smoothstep(0.32, 0.66, fbm2(p * 0.21 + 5.0));
-  float fine = 1.0;
-  if (d.z < 0.5) d = beads(p, 0.98, 0.40 * crowd * (1.0 - wipe), 1.0);
-  if (d.z < 0.5) d = beads(p, 0.50, 0.44 * crowd * (1.0 - wipe), 2.0);
-  if (d.z < 0.5) { d = beads(p, 0.24, 0.34 * crowd * (1.0 - 0.7 * wipe), 3.0); fine = 0.35; }
-  // 室内外温差让玻璃起了一层薄雾，角落更厚，水痕划过的地方透亮
-  float mist = sat(0.10 + 0.50 * smoothstep(6.0, 0.0, p.y) + 0.35 * (fbm2(p * 0.12 + 3.0) - 0.45) + 0.25 * smoothstep(8.0, 22.0, abs(p.x - 2.0)));
-  mist *= 1.0 - 0.85 * wipe;
-  vec3 c = outside(rd, mist);
-  c = mix(c, c * 0.86 + vec3(0.020, 0.013, 0.010), mist * 0.6);
-  if (d.z > 0.5) {
-    // 水珠是一枚强透镜：里面是上下颠倒的整条街
-    float k = d.w;
-    vec2 n = d.xy * (0.35 + 0.65 * k * k);
-    vec3 r = normalize(vec3(rd.xy * 0.25 - n * 0.78, -1.0));
-    vec3 w = min(outside(r, 0.0), vec3(2.6)) * mix(0.75, 1.1, fine);
-    w *= mix(1.0, 0.16, smoothstep(0.62, 1.0, k));
-    w += outside(rd, 1.0) * 0.12;
-    // 室内灯在水珠内壁上的一点暖光
-    float hi = smoothstep(0.36, 0.05, length(d.xy - vec2(-0.34, 0.46)));
-    w += vec3(1.0, 0.70, 0.38) * hi * 1.3 * fine;
-    w += vec3(1.0, 0.62, 0.32) * 0.10 * smoothstep(0.55, 0.95, k) * sat(-d.y);
-    c = mix(c, w, smoothstep(1.0, 0.90, k));
-  }
+  vec3 dir = normalize(d0);
+  // d0 沿光轴的分量是 1，所以 z 就是外层玻璃在这条视线上的景深距离
+  float z = (RAINZ - uCP.z) / d0.z;
+  vec3 c = pane((uCP + d0 * z).xy, dir, max(uCL.w * abs(z - uCL.z) / uCL.z, 0.004));
   // 玻璃内侧的金漆字号"香港冰室"：写给堂食的客人看，从室内读是正的。金字、暗红落影，六十年代招牌的写法
   vec2 q = p - SIGN;
   if (abs(q.x) < 5.6 && abs(q.y) < 2.2) {
@@ -480,7 +504,7 @@ vec3 glass(vec3 P, vec3 rd) {
     float rule = smoothstep(0.045, 0.025, abs(q.y + 1.50)) * smoothstep(4.26, 4.20, abs(q.x));
     float A = smoothstep(0.475, 0.525, face), S = max(smoothstep(0.475, 0.525, shade), smoothstep(0.35, 0.41, face));
     vec3 Lk, E = keyLight(vec3(p, GZ + 0.05), vec3(0.0, 0.0, 1.0), Lk) + fill(vec3(p, GZ + 0.3), vec3(0.0, 0.0, 1.0));
-    vec3 back = outside(rd, 1.0);
+    vec3 back = outside(dir, 1.0);
     float leaf = 0.80 + 0.30 * vnoise(p * vec2(2.2, 7.0)) + 0.16 * q.y;
     c = mix(c, vec3(0.105, 0.004, 0.005) * E + back * vec3(0.030, 0.004, 0.004), S * 0.97);
     c = mix(c, vec3(0.80, 0.53, 0.19) * E * leaf + back * vec3(0.05, 0.04, 0.02), max(A, rule * 0.9));
@@ -489,6 +513,38 @@ vec3 glass(vec3 P, vec3 rd) {
   float F = 0.045 + 0.95 * pow(1.0 - abs(rd.z), 5.0);
   c += room(vec3(rd.xy, -rd.z)) * F * 0.9;
   return c;
+}
+
+/** 无散度的涡旋速度场：噪声势函数的旋度 */
+vec2 curl(vec2 p) {
+  float n = vnoise(p), e = 0.12;
+  return vec2(vnoise(p + vec2(0.0, e)) - n, n - vnoise(p + vec2(e, 0.0))) / e;
+}
+/**
+ * 奶茶热气：q 从茶面中心量起（厘米），返回不透明度，封顶 0.18。
+ * 倒着追踪这一小团水汽是从杯口哪里、什么时候升上来的——上升气流加两级涡旋，细烟于是自己打起旋来，而不是整片平移。
+ */
+float steam(vec2 q) {
+  float h = q.y;
+  if (h < 0.0 || h > 13.5 || abs(q.x) > 8.0) return 0.0;
+  const float UP = 3.4;
+  float t = uTime, dt = h / UP / 12.0;
+  vec2 p = q;
+  for (int i = 0; i < 12; i++) {
+    float g = smoothstep(0.0, 4.0, p.y);
+    vec2 v = curl(vec2(p.x * 0.30, p.y * 0.30 - t * 0.75) + 3.0) * 3.4 + curl(vec2(p.x * 0.74 + 9.0, p.y * 0.74 - t * 2.1)) * 1.7;
+    p -= (vec2(0.0, UP) + v * g) * dt;
+    t -= dt;
+  }
+  // 杯口上的源：四缕细丝各自缓慢游走、时浓时淡，外加一层更淡的散雾；越往上扩散得越宽
+  float a = 0.22 * smoothstep(0.35, 0.75, vnoise(vec2(p.x * 0.7 + 70.0, t * 0.9))), w = 0.13 + 0.030 * h;
+  for (int i = 0; i < 4; i++) {
+    float k = float(i), c = (k - 1.5) * 1.15 + 1.3 * (vnoise(vec2(k * 9.0 + 2.0, t * 0.55)) - 0.5), dx = (p.x - c) / w;
+    // 一侧利落、一侧拖着薄雾，像被气流卷起的薄纱
+    a += (exp(-dx * dx) + 0.42 * exp(-abs(dx) * 0.42) * smoothstep(-0.6, 0.6, dx)) * smoothstep(0.26, 0.62, vnoise(vec2(k * 5.0 + 60.0, t * 0.75)));
+  }
+  a *= exp(-sq(p.x / 3.0)) * smoothstep(0.1, 2.8, h) * exp(-h * 0.080);
+  return min(0.18, 0.17 * a);
 }
 
 void main() {
@@ -546,7 +602,7 @@ void main() {
     F = mix(F, min(F * 2.0, 1.0), wet);
     col += min(reflected(P + vec3(0.0, 0.01, 0.0), R, 0.25), vec3(9.0)) * F;
   } else if (kind == 3) {
-    col = glass(P, rd);
+    col = glass(P, rd, d0);
   } else if (kind == 4) {
     // 老式绿漆钢窗：边角磕掉漆，露出底漆与锈
     vec2 w = mat > 0.5 ? P.yx : P.xy;
@@ -572,28 +628,20 @@ void main() {
     vec3 H = normalize(L + V);
     float fr = f0 + (1.0 - f0) * pow(1.0 - max(dot(N, V), 0.0), 5.0);
     vec3 sc = metal > 0.5 ? alb : vec3(1.0);
-    if (lum(E) > 0.0) col += sc * E * ggx(max(dot(N, H), 0.0), max(rough, 0.12)) * fr * 0.22;
+    if (lum(E) > 0.0) col += min(sc * E * ggx(max(dot(N, H), 0.0), max(rough, 0.12)) * fr * 0.22, vec3(3.5));
     vec2 sl = slope2(gl_FragCoord.xy, 19.0, rough * 0.55);
     vec3 R = reflect(rd, normalize(N + uCR * sl.x + uCU * sl.y));
     col += sc * min(env(P, R, sat(rough * 1.5)), vec3(8.0)) * fr * mix(0.55, 1.0, ao);
   }
 
-  // 奶茶热气：贴在杯轴平面上的一缕薄烟，被吊灯照亮；升到窗上那行字之前就散了
+  // 奶茶热气：立在杯轴平面上的几缕细烟，被吊灯照亮，不透明度最高 0.18
   float ts = (CUP.z - ro.z) / rd.z;
   if (ts > 0.0 && ts < best) {
     vec3 s = ro + rd * ts;
-    vec2 q2 = vec2(s.x - CUP.x, s.y - 6.2);
-    if (q2.y > 0.0 && q2.y < 13.0 && abs(q2.x) < 6.0) {
-      float h = q2.y;
-      q2.x += (fbm2(vec2(h * 0.16 - uTime * 0.55, 3.0)) - 0.5) * h * 0.62;
-      float w = 1.5 + 0.14 * h;
-      float n = fbm2(vec2(q2.x * 0.62, h * 0.20 - uTime * 0.75) + fbm2(vec2(q2.x * 0.3, h * 0.12 - uTime * 0.4)) * 1.3);
-      float a = smoothstep(0.40, 0.78, n) * exp(-q2.x * q2.x / (w * w)) * smoothstep(0.0, 1.6, h) * exp(-h * 0.15);
-      a *= 0.42 * uLit * (1.0 - smoothstep(5.6, 9.0, ro.y + rd.y * (GZ - ro.z) / rd.z));
-      vec3 sc = vec3(1.0, 0.70, 0.44) * 0.62 + textureLod(tBokB, vec2(0.62, 0.55), 0.0).rgb * 0.45;
-      col = mix(col, sc, a);
-      sk *= 1.0 - a;
-    }
+    float a = steam(vec2(s.x - CUP.x, s.y - 6.0)) * uLit;
+    vec3 sc = vec3(1.0, 0.79, 0.58) * 1.30 + textureLod(tBokB, vec2(0.62, 0.55), 0.0).rgb * 0.60;
+    col = mix(col, sc, a);
+    sk *= 1.0 - a;
   }
   oC = vec4(col, 1.0);
   oS = vec4(sk, 1.0);

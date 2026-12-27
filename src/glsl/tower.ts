@@ -1,22 +1,48 @@
 /** 中环塔楼 / 轮廓灯 / 船帆。接在 solid.ts 的公共头之后使用。 */
+import {WAVE_CORE, WAVE_SPEED} from '../film/show';
+
 const CITY_HEAD = /* glsl */ `
+const float WAVE_SPEED = ${WAVE_SPEED.toFixed(1)}, WAVE_CORE = ${WAVE_CORE.toFixed(1)};
 uniform vec4 uPulse;  // x 底鼓 y 拍掌 z 小节重拍 w 连续拍数
 uniform vec4 uIgn;    // 点亮波：起点 xyz + 半径
 uniform float uSince; // 距离上一次底鼓的秒数
 uniform vec4 uKow;    // 九龙：x 通电半径 y 天空辉光 z 探照灯
+uniform vec4 uSkyline; // 天际线光波：x 最近一个八分音的时刻 y 再上一个 z 序号 w 强度
 uniform float uPix;
 
 /** 第 3 小节第一拍，整片中环由近及远通电 */
 float power(vec3 P, float seed) {
   // 第 4 小节第一拍：对岸从尖沙咀向两侧亮起
   if (P.z < -990.0 || P.x > 640.0) {
-    float k = uKow.x - length(P.xz - vec2(-30.0, -1200.0)) - (h1(seed * 3.1) - 0.5) * 50.0;
-    return 0.16 + smoothstep(0.0, 16.0, k) * (2.0 + 3.4 * exp(-max(k, 0.0) / 110.0));
+    float k = uKow.x - length(P.xz - vec2(-30.0, -1090.0)) - (h1(seed * 3.1) - 0.5) * 50.0;
+    return 0.10 + smoothstep(0.0, 16.0, k) * (0.90 + 0.75 * exp(-max(k, 0.0) / 90.0));
   }
   if (uIgn.w > 1500.0) return 1.0;
   float x = uIgn.w - distance(P, uIgn.xyz) - (h1(seed * 3.1) - 0.5) * 16.0;
   return 0.05 + smoothstep(0.0, 5.0, x) * (0.95 + 2.4 * exp(-max(x, 0.0) / 26.0));
 }
+/**
+ * 天际线光波。每个八分音从画面正中起步，逐栋向两侧推开：轮到哪栋，一道光刃就从裙楼升到楼顶，身后的立面被洗亮，随即熄下去。
+ * hub 楼栋中轴 x，y 离地高度，H 楼高。返回 x 洗光 y 光刃 z 冷暖。上一拍的光波还在两翼走着，所以同时算两道。
+ */
+vec3 skyline(float hub, float y, float H) {
+  if (uSkyline.w <= 0.0) return vec3(0.0);
+  vec3 o = vec3(0.0);
+  float d = max(abs(hub) - WAVE_CORE, 0.0), late = d / WAVE_SPEED + 0.014 * h1(hub * 0.37 + H);
+  for (int i = 0; i < 2; i++) {
+    float a = uTime - (i == 0 ? uSkyline.x : uSkyline.y) - late;
+    if (a <= 0.0 || a > 0.9) continue;
+    float yf = (H + 10.0) * (1.0 - exp(-a / 0.045));
+    float amp = (i == 0 ? uSkyline.w : 0.85) * mix(1.0, 0.62, smoothstep(60.0, 420.0, d));
+    float wash = smoothstep(yf + 3.0, yf - 9.0, y) * exp(-a / 0.105) * mix(0.50, 1.0, sat(y / H));
+    float q = (y - yf) / (2.5 + 0.035 * H);
+    float blade = exp(-q * q) * exp(-a / 0.075);
+    o += vec3(wash, blade, (wash + blade) * mod(uSkyline.z + float(i), 2.0)) * amp;
+  }
+  return vec3(o.xy, o.z / max(o.x + o.y, 1e-4));
+}
+/** 光波的颜色：整拍香槟金、反拍冰蓝，都压得很淡 */
+vec3 waveTint(float k) { return mix(vec3(1.0, 0.72, 0.42), vec3(0.44, 0.74, 1.0), k); }
 /** 城市环境光：贴地是霓虹的洋红，往上迅速归于冷蓝；左前方来的一点天光让相邻两面墙分得开明暗 */
 vec3 cityAmb(vec3 P, vec3 N) {
   float lo = exp(-max(P.y, 0.0) / 34.0);
@@ -36,9 +62,9 @@ vec3 cityRefl(vec3 R, vec3 P) {
   vec2 r = h22(vec2(id, 5.0));
   float side = min(f, 17.0 - f);
   float in1 = smoothstep(0.7, -0.7, y - (24.0 + 96.0 * r.x * r.x)) * smoothstep(0.6, 1.4, side);
-  // 云底被城市映成紫灰色，玻璃仰视时照到的就是它
+  // 仰视时玻璃照到的是夜空：靛蓝的云底，贴近地平线才泛起一点城市的暖紫
   float cl = vnoise(vec2(s * 0.05, R.y * 5.0 + 3.0));
-  vec3 sky = mix(vec3(0.030, 0.027, 0.066) * (0.55 + 0.95 * cl), vec3(0.120, 0.062, 0.090), smoothstep(0.40, -0.20, R.y));
+  vec3 sky = mix(vec3(0.016, 0.022, 0.062) * (0.55 + 0.95 * cl), vec3(0.088, 0.054, 0.088), smoothstep(0.40, -0.20, R.y));
   float on = h2(vec2(id * 7.0 + floor(f / 3.6), floor(y / 2.05)));
   vec3 win = mix(vec3(1.0, 0.64, 0.34), vec3(0.62, 0.82, 1.0), step(0.56, fract(on * 17.0))) * smoothstep(0.60, 1.0, on) * smoothstep(0.14, 0.24, abs(fract(y / 2.05) - 0.12));
   vec3 nc = r.y < 0.34 ? vec3(1.0, 0.07, 0.38) : r.y < 0.62 ? vec3(0.05, 0.52, 1.0) : vec3(1.0, 0.60, 0.28);
@@ -173,9 +199,47 @@ void main() {
     emit(c, N, 0.3);
     return;
   }
+  if (st == 16) {
+    // 会展中心的曲面屋顶：直立锁边的铝板从檐口铺向屋脊，每隔一米半一道肋。洗墙灯藏在檐口，六米一盏，贴着屋面往上扫——
+    // 肋朝灯的一侧接到光、背灯的一侧是暗的，离檐口越远越沉进夜色。uv.x 沿檐口、uv.y 从檐口量到屋脊，单位都是米
+    vec2 uv = vUv, dx = dFdx(uv), dy = dFdy(uv), fw = max(abs(dx) + abs(dy), vec2(1e-3));
+    vec3 px3 = dFdx(vP), py3 = dFdy(vP);
+    float sg = sign(dx.x * dy.y - dx.y * dy.x);
+    vec3 Tu = normalize((px3 * dy.y - py3 * dx.y) * sg + vec3(1e-6, 0.0, 0.0)), Tv = normalize((py3 * dx.x - px3 * dy.x) * sg + vec3(0.0, 1e-6, 0.0));
+    const float RIB = 1.55;
+    float r = (fract(uv.x / RIB) - 0.5) * RIB, det = smoothstep(0.80, 0.24, fw.x / RIB);
+    float seam = exp(-r * r / 0.028);
+    vec3 n = normalize(N + Tu * r * seam * 8.0 * det);
+    vec2 pn = floor(uv / vec2(RIB, 4.6));
+    float tone = 0.84 + 0.30 * mix(0.5, h2(pn + seed * 3.0), det) + 0.16 * (vnoise(uv * vec2(0.35, 0.16) + seed) - 0.5);
+    tone *= 1.0 - 0.35 * band(uv.y, 0.16, 4.6, fw.y) - 0.22 * band(uv.x + 0.09, 0.18, RIB, fw.x) * (1.0 - det);
+    float on = mix(0.15, 1.0, sat(pw));
+    if (N.y > 0.0) {
+      vec3 sk = mix(vec3(0.018, 0.026, 0.060), vec3(0.034, 0.048, 0.100), sat(n.y));
+      c = vCol * tone * (sk * (0.6 + 0.5 * n.y) + amb * 0.30);
+      float E = 0.0, S = 0.0;
+      for (int i = -1; i <= 1; i++) {
+        vec2 q = vec2((floor(uv.x / 6.2) + 0.5 + float(i)) * 6.2 - uv.x, -uv.y - 1.3);
+        vec3 L = Tu * q.x + Tv * q.y + N * 1.5;
+        float d2 = dot(L, L);
+        L /= sqrt(d2);
+        E += max(dot(n, L), 0.0) * 30.0 / (9.0 + d2);
+        S += pow(max(dot(n, normalize(L + V)), 0.0), 36.0) * 9.0 / (4.0 + d2);
+      }
+      c += vec3(1.0, 0.66, 0.36) * (vCol * tone * E * 1.55 + S * 0.050) * on;
+      c += cityRefl(reflect(-V, n), vP) * (0.08 + 0.50 * pow(1.0 - max(dot(n, V), 0.0), 4.0)) * 0.42;
+    } else {
+      // 挑檐底面：门厅的灯从下面映上来，越靠里越亮
+      c = vCol * vec3(1.0, 0.66, 0.38) * (0.05 + 0.13 * smoothstep(0.0, 9.0, uv.y)) * (0.7 + 0.3 * band(uv.x, 1.1, RIB, fw.x)) * on;
+    }
+    vec3 wv = skyline(vHub, vP.y, Ht);
+    c += vCol * waveTint(wv.z) * (wv.x + wv.y) * (0.07 + 0.30 * seam * det);
+    emit(c, n, 0.6);
+    return;
+  }
   if (roof) {
     float n = fbm2(vP.xz * 0.4);
-    c = vCol * (0.35 + 0.6 * n) * amb * 0.9 + cityRefl(R, vP) * F * 0.5;
+    c = vCol * (0.35 + 0.6 * n) * amb * 0.9 + cityRefl(R, vP) * F * (st == 9 ? 0.16 : 0.5);
     emit(c, N, 0.5);
     return;
   }
@@ -267,8 +331,56 @@ void main() {
       lc = (r.z < 0.80 ? vec3(1.0, 0.66, 0.34) : vec3(0.78, 0.89, 1.0)) * (r.x < 0.36 ? 0.06 : 0.28 + 1.0 * r.y * r.y);
     }
     c = mix(vCol * (amb * 2.4 + vec3(0.10, 0.065, 0.035)), lc * (0.55 + 0.5 * smoothstep(-0.4, 0.4, f.y)), w * sat(pw));
+  } else if (st == 18) {
+    // 会展门厅、渡轮码头：通高玻璃后面的暖色大厅。近看能望进去——天花灯带、隔断、人影都随视角滑动；远看是一段亮一段暗的连续灯光
+    vec2 cs = vec2(1.30, 3.45), fp = footprint(tv), k = floor(uv / cs), f = uv - k * cs;
+    float det = smoothstep(0.45, 0.16, fp.x / cs.x);
+    float L = det > 0.0 ? mix(0.44, room(uv, k, f.y, cs, 0.24, tv, seed), det) : 0.44;
+    float bay = vnoise(vec2(uv.x * 0.13 + seed * 3.0, k.y * 5.0 + seed));
+    vec3 lit = mix(vec3(1.0, 0.60, 0.29), vec3(1.0, 0.79, 0.56), h2(vec2(k.y, seed))) * L * (0.12 + 0.95 * bay * bay);
+    float solid = max(max(band(uv.x, 0.09, cs.x, fp.x), band(uv.x, 0.26, cs.x * 4.0, fp.x)), max(band(uv.y, 0.46, cs.y, fp.y), 0.7 * band(uv.y - 2.5, 0.07, cs.y, fp.y)));
+    c = cityRefl(R, vP) * F * 1.3 + mix(lit, vCol * (amb * 1.3 + vec3(0.026, 0.016, 0.009)), solid) * mix(0.25, 1.0, sat(pw));
   } else if (st == 9) {
     c = vCol * amb * 1.7 * (0.6 + 0.6 * fbm2(uv * 0.3 + seed)) + cityRefl(R, vP) * F * 0.9;
+  } else if (st == 15) {
+    // 九龙的高楼：深色玻璃上细密的冷暖窗格。隔着一公里海面，窗格取两三米一格，落在屏幕上恰好一两个像素——密，但不糊成色块。
+    // 一栋楼一种性格：住宅碎而暖，写字楼整层整层的冷白，酒店一列列整齐的暖黄
+    float kind = h1(seed * 1.9 + 2.0);
+    vec2 cs = kind < 0.46 ? vec2(2.3, 2.9) : kind < 0.80 ? vec2(2.9, 3.3) : vec2(2.1, 3.0);
+    vec2 fp = footprint(tv), k = floor(uv / cs);
+    vec3 a = h32(k + seed * 13.0), b = h32(vec2(floor((k.x + floor(4.0 * h2(vec2(k.y, 7.0) + seed))) / 4.0) + 17.0, k.y) + seed * 7.0);
+    float zone = 0.55 + 0.75 * vnoise(vec2(k.x * 0.11 + seed * 3.0, k.y * 0.07 + seed));
+    float on = kind < 0.46 ? step(a.x, 0.36 * zone) : kind < 0.80 ? step(b.x, 0.34 * zone) * step(0.14, a.x) : step(a.x, 0.52 * zone) * step(0.24, fract((k.x + 0.5) / 4.0));
+    float t = kind < 0.46 ? a.z * 0.86 : kind < 0.80 ? 0.34 + b.z * 0.66 : a.z * 0.45;
+    vec3 lc = t < 0.42 ? vec3(1.0, 0.60, 0.29) : t < 0.66 ? vec3(1.0, 0.83, 0.62) : vec3(0.60, 0.80, 1.0);
+    vec3 lit = lc * on * (0.30 + 1.9 * a.y * a.y);
+    lit = mix(lit, vec3(0.92, 0.76, 0.58) * 0.26, smoothstep(0.9, 1.9, max(fp.x / cs.x, fp.y / cs.y)));
+    float open = band(uv.x - 0.18 * cs.x, 0.64 * cs.x, cs.x, fp.x) * band(uv.y - 0.22 * cs.y, 0.56 * cs.y, cs.y, fp.y);
+    c = vCol * amb * 0.55 + vec3(0.012, 0.018, 0.042) * (0.35 + 2.0 * F) + lit * open * pw * 1.15;
+    // 约三成的楼有洗冠灯，只在最顶上几米，暖白或淡青
+    float up = max(Ht - vP.y, 0.0), h = h1(seed * 5.3 + 1.0);
+    c += (h < 0.20 ? vec3(1.0, 0.72, 0.42) : vec3(0.55, 0.78, 1.0)) * step(h, 0.32) * exp(-up / 3.4) * 0.42 * pw;
+  } else if (st == 14) {
+    // 环球贸易广场：深蓝灰的鳞片玻璃，整面细 LED 竖线自下而上由暗到亮，光沿着塔身缓缓往上走
+    vec2 cs = vec2(2.6, 3.3), fp = footprint(tv), k = floor(uv / cs);
+    vec3 a = h32(k + 5.0), b = h32(vec2(floor(k.x / 5.0) + 3.0, k.y) + 61.0);
+    float on = step(b.x, 0.40) * step(0.12, a.x), y = vP.y / Ht;
+    vec3 lit = (b.z < 0.45 ? vec3(1.0, 0.80, 0.58) : vec3(0.66, 0.84, 1.0)) * on * (0.25 + 1.4 * a.y * a.y);
+    float open = band(uv.x - 0.4, 1.9, cs.x, fp.x) * band(uv.y - 0.8, 1.9, cs.y, fp.y);
+    float shade = 0.70 + 0.30 * smoothstep(-0.2, 0.6, dot(N, normalize(vec3(0.45, 0.0, 0.9))));
+    c = vCol * amb * 0.8 + vec3(0.014, 0.024, 0.050) * (0.5 + 2.4 * F) * shade + lit * open * pw * 0.75 * smoothstep(1.02, 0.90, y);
+    float rib = 0.25 + 0.75 * band(uv.x, 0.9, 2.6, fp.x);
+    float flow = 0.55 + 0.45 * pow(0.5 + 0.5 * sin((y * 2.2 - uPulse.w * 0.25) * 2.0 * PI), 2.0);
+    c += mix(vec3(0.10, 0.34, 1.0), vec3(0.70, 0.87, 1.0), y * y) * (0.014 + 0.34 * pow(y, 2.8)) * rib * flow * shade * min(pw, 1.2);
+    c += vec3(0.86, 0.94, 1.0) * smoothstep(Ht - 17.0, Ht, vP.y) * 0.40 * rib * min(pw, 1.2);
+  } else if (st == 17) {
+    // 射灯打亮的石墙：半岛酒店、钟楼、文化中心
+    vec2 cs = vec2(2.6, 3.4), fp = footprint(tv);
+    float win = band(uv.x - 0.8, 1.0, cs.x, fp.x) * band(uv.y - 0.9, 1.7, cs.y, fp.y);
+    float y = vP.y / Ht;
+    float stone = (0.78 + 0.40 * vnoise(uv * vec2(0.9, 2.3) + seed)) * (1.0 + 0.30 * band(uv.y, 0.35, cs.y, fp.y));
+    c = vCol * stone * (vec3(1.0, 0.68, 0.40) * (0.06 + 0.42 * exp(-y * 2.8)) * pw + amb * 1.4);
+    c = mix(c, vec3(1.0, 0.70, 0.40) * 0.50 * pw, 0.50 * win);
   } else if (st == 13) {
     // 穿行的双塔：墨蓝镀膜玻璃、每层铝横梁。棱线灯在玻璃上晕开，对面那座塔整个映在这边的幕墙里
     bool cy = seed > 30.0;
@@ -301,11 +413,21 @@ void main() {
     float on = step(0.52, h1(seed * 5.3 + 1.0));
     c += nc * exp(-up / (2.0 + Ht * 0.030)) * on * (0.22 + 0.34 * uPulse.y + 0.22 * uPulse.z) * pw * (0.35 + 0.65 * band(uv.x, 0.5, 1.1, footprint(tv).x));
   }
-  c = mix(c, vec3(0.050, 0.030, 0.052) * (0.55 + 0.75 * exp(-max(vP.y, 0.0) / 60.0)), 0.46 * back);
+  if (uSkyline.w > 0.0 && st != 9 && st != 17 && st != 18 && st != 11) {
+    // 天际线光波打在竖梃和隔几层一道的灯带上，玻璃里的灯只是跟着亮一下：是楼在发光，不是贴上去的色片
+    vec3 wv = skyline(vHub, vP.y, Ht);
+    if (wv.x + wv.y > 0.002) {
+      vec2 fp = footprint(tv);
+      float floors = band(uv.y, 0.42, 6.4, fp.y), mull = band(uv.x, 0.16, 1.35, fp.x);
+      c *= 1.0 + 0.70 * wv.x;
+      c += waveTint(wv.z) * (wv.x * (0.060 + 1.35 * floors + 0.45 * mull) + wv.y * (0.16 + 1.0 * mull + 1.3 * floors));
+    }
+  }
+  c = mix(c, vec3(0.030, 0.028, 0.056) * (0.55 + 0.75 * exp(-max(vP.y, 0.0) / 60.0)), 0.46 * back);
   emit(c, N, 0.5);
 }`;
 
-/** 轮廓灯：常亮 / 随底鼓 / 随拍掌 / 自下而上的追光 */
+/** 轮廓灯：常亮 / 随底鼓 / 随拍掌 / 自下而上的追光 / 只在近处和海上看才全亮的斜撑 / 路灯 */
 export const EDGE_FRAG = /* glsl */ `
 ${CITY_HEAD}
 void main() {
@@ -315,11 +437,17 @@ void main() {
   float k = 0.95;
   if (mode == 1) k = 0.55 + 1.0 * uPulse.x + 0.4 * uPulse.z;
   else if (mode == 2) k = 0.55 + 1.0 * uPulse.y + 0.4 * uPulse.z;
-  else if (mode == 3) {
+  else if (mode == 5) k = 1.0;
+  else if (mode >= 3) {
     float y = vP.y;
     k = 0.42 + 1.9 * exp(-pow((y - uSince * 240.0) / 17.0, 2.0)) + 0.55 * uPulse.z;
   }
-  float pw = (vP.z < -500.0 && vP.z > -990.0) || (vP.y < 9.0 && vP.z > -990.0 && vP.x < 640.0) ? 1.0 : power(vP, vDat.y);
+  if (mode == 4) k *= max(0.16, max(smoothstep(-300.0, -345.0, uEye.z), smoothstep(125.0, 70.0, distance(uEye.xz, vP.xz))));
+  float pw = (vP.z < -500.0 && vP.z > -990.0) || (vP.y < 9.0 && vP.z > -990.0 && vP.x < 640.0 && mode != 5) ? 1.0 : power(vP, vDat.y);
+  if (vP.y > 9.0) {
+    vec3 wv = skyline(vP.x, vP.y, 110.0);
+    k *= 1.0 + 1.1 * wv.x + 1.3 * wv.y;
+  }
   vec3 lin = vCol;
   float nv = max(dot(N, V), 0.0);
   vec3 c = mix(lin, vec3(1.0), 0.38 * nv * nv) * vDat.z * k * pw * 1.15;
