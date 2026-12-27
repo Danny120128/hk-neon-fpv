@@ -68,29 +68,34 @@ vec2 rippleN(vec2 p, float t) {
 }
 `;
 
+/** 街巷积水的分布，合成通道画颜料核的倒影时也要用 */
+export const PUDDLE = /* glsl */ `
+/** 返回：积水深度（>0 为水面） */
+float puddle(vec2 p, float kind) {
+  float n = fbm2(p * 0.42 + 3.3) * 0.72 + vnoise(p * 1.9 + 9.0) * 0.2 + vnoise(p * 5.7) * 0.08;
+  float bias = kind < 0.5 ? 0.02 + 0.07 * smoothstep(0.7, 0.0, abs(p.y - 0.15)) : kind < 1.5 ? 0.06 * smoothstep(1.3, 0.0, min(abs(p.x + 3.3), abs(p.x + 15.7))) : -0.03;
+  // 颜料落点必然是一汪水
+  bias += 0.4 * smoothstep(2.3, 0.6, length(p - uWave.xz));
+  return smoothstep(0.5, 0.57, n + bias);
+}
+`;
+
 export const GROUND_FRAG = /* glsl */ `
 ${COMMON}
 ${VOLUME}
 ${WAVE}
 ${REFLECT}
 ${RIPPLE}
+${PUDDLE}
 uniform sampler2D uAtlas;
 uniform float uPix;
 uniform float uImpact;
+uniform float uWet;       // 倒影增益：只推亮部，不抬高暗部
 in vec3 vP;
 in vec2 vUv;
 flat in vec4 vDat;
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oG;
-
-/** 返回：积水深度（>0 为水面） */
-float puddle(vec2 p, float kind) {
-  float n = fbm2(p * 0.42 + 3.3) * 0.72 + vnoise(p * 1.9 + 9.0) * 0.2 + vnoise(p * 5.7) * 0.08;
-  float bias = kind < 0.5 ? 0.02 + 0.07 * smoothstep(0.7, 0.0, abs(p.y - 0.15)) : kind < 1.5 ? 0.06 * smoothstep(1.3, 0.0, min(abs(p.x + 3.3), abs(p.x + 15.7))) : -0.03;
-  // 颜料落点必然是一汪水
-  bias += 0.4 * smoothstep(2.3, 0.6, length(p - uWave.xz) );
-  return smoothstep(0.5, 0.57, n + bias);
-}
 
 void main() {
   vec3 V = uEye - vP;
@@ -178,6 +183,7 @@ void main() {
     refl += min(m.rgb, vec3(14.0));
   }
   refl *= 0.5;
+  refl *= mix(1.0, uWet, smoothstep(0.05, 0.9, max(refl.r, max(refl.g, refl.b))));
   vec3 N = normalize(vec3(bump.x, 1.0, bump.y));
   float nv = max(dot(N, V), 0.0);
   float F = 0.03 + 0.97 * pow(1.0 - nv, 4.6);
@@ -185,7 +191,7 @@ void main() {
   vec3 E, L, Lc;
   lightAt(vP, vec3(0.0, 1.0, 0.0), E, L, Lc);
   E += uAmb;
-  vec3 dif = alb * mix(0.72, 0.3, pud) * E / PI * 1.7;
+  vec3 dif = alb * mix(0.72, 0.3, pud) * E / PI * 1.7 / uWet;
   vec3 col = dif * (1.0 - F) + refl * F * gloss * 1.25;
   // 水花：雨点砸下的瞬间亮点
   float sp = nearF * step(0.985, h2(floor(p * 21.0) + floor(uTime * 24.0) * 7.0)) * (1.0 - pud * 0.3);

@@ -87,6 +87,7 @@ uniform float uVig;
 uniform float uCa;
 uniform float uLinearOut;
 uniform float uFlash;
+uniform float uStreak;
 
 vec3 aces(vec3 x) {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -115,13 +116,14 @@ void main() {
   vec3 hdr = vec3(textureLod(tHdr, vUv + ca, 0.0).r, h.g, textureLod(tHdr, vUv - ca, 0.0).b);
   vec3 bl = vec3(textureLod(tBloom, vUv + ca, 0.0).r, textureLod(tBloom, vUv, 0.0).g, textureLod(tBloom, vUv - ca, 0.0).b);
   vec3 st = textureLod(tStreak, vUv, 0.0).rgb;
-  hdr = hdr + bl * uBloom + st * vec3(0.30, 0.34, 0.42);
+  hdr = hdr + bl * uBloom + st * vec3(0.30, 0.34, 0.42) * uStreak;
   hdr *= uExposure * (1.0 + uFlash);
   // 镜头暗角只压彩色世界，画纸有自己的暗部
   hdr *= 1.0 - uVig * smoothstep(0.12, 0.95, r2);
   vec3 c = tonemap(hdr);
   vec3 sk = textureLod(tSk, vUv, 0.0).rgb;
-  c = c + sk * (1.0 - 0.75 * c);
+  // 颜料盖在纸上：越亮的颜色越不透明，灰阶画纸不会把它冲淡成粉彩
+  c += sk * (1.0 - 0.88 * max(c.r, max(c.g, c.b)));
   if (uLinearOut > 0.5) { o = vec4(c, 1.0); return; }
   c = oetf(clamp(c, 0.0, 1.0));
   // 胶片颗粒：中间调最明显

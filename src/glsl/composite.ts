@@ -1,4 +1,6 @@
 import {COMMON, VOLUME, WAVE} from './common';
+import {PUDDLE} from './ground';
+import {COMET} from './paint';
 import {SKY} from './sky';
 
 export const FULLSCREEN_VERT = /* glsl */ `
@@ -35,6 +37,8 @@ ${COMMON}
 ${VOLUME}
 ${WAVE}
 ${SKY}
+${PUDDLE}
+${COMET}
 uniform sampler2D tC;
 uniform sampler2D tG;
 uniform mat4 uInvVP;
@@ -42,12 +46,11 @@ uniform mat4 uVP;
 uniform mat4 uVP0;        // 本子帧时间片起、止时刻的相机
 uniform mat4 uVP1;
 uniform vec2 uRes;
-uniform float uPix;
 uniform float uPxScale;   // 输出高度 / 1080，保证 4K 与 1080p 笔触一致
 uniform float uDraw;      // 开场起稿进度 0..1
 uniform float uBoil;      // 线条抖动的离散步
 uniform float uInk;       // 预爆墨晕半径（米），<0 关闭
-uniform vec4 uDrop;       // 坠落颜料滴 xyz + 半径
+uniform vec3 uInkO;       // 墨晕圆心：点燃那一刻颜料核的位置
 uniform vec4 uFogA;       // x 街巷雾密度 y 开阔雾密度 z 高度衰减 w 散射增益
 uniform vec3 uFogCol;
 uniform vec4 uFogB;       // 贴地雾颜色 + 厚度（米）
@@ -326,54 +329,102 @@ void main() {
     }
   }
 
+  // ───────── 开场的颜料核：黑白世界里唯一的光源 ─────────
+  vec4 ink = vec4(0.0);
+  if (uComet.x > 0.0) {
+    ink = comet(uEye, dir, dist);
+    if (!isSky) {
+      // 擦着墙面和湿地飞过，近处的纸面被它烤成金红
+      vec3 o = uTrail[0].xyz - P;
+      float d2 = dot(o, o);
+      float lit = uComet.x * max(dot(N, o / sqrt(d2)) * 0.8 + 0.2, 0.0) / (0.5 + d2);
+      ink.rgb += mix(GOLD, MAGENTA, smoothstep(0.5, 3.0, sqrt(d2))) * lit * (0.10 + 0.95 * c.a * c.a) * 1.5;
+      if (N.y > 0.9 && P.y < 0.25) {
+        // 湿石板里的倒影：积水近乎镜面，石板把它拉成一条竖向的火
+        float pud = puddle(P.xz, 0.0);
+        float F = 0.05 + 0.95 * pow(1.0 - max(-dir.y, 0.0), 4.0);
+        for (int i = 0; i < 2; i++) {
+          // 粗糙度沿视线方向远大于横向，倒影才会拉长而不是糊成一团
+          vec2 sl = slope2(gl_FragCoord.xy, 27.0 + float(i) * 9.0, mix(0.105, 0.022, pud)) * vec2(1.0, 0.38);
+          vec3 r = reflect(dir, normalize(vec3(sl.x, 1.0, sl.y)));
+          r.y = abs(r.y) + 0.002;
+          ink.rgb += min(comet(P + vec3(0.0, 0.01, 0.0), r, 1.0e3).rgb, vec3(12.0)) * F * mix(0.40, 0.75, pud);
+        }
+      }
+    }
+  }
+
+  if (uHit > 0.0) {
+    // 落点本身的火球：一两帧的熔金强光
+    vec3 q = uWave.xyz + vec3(0.0, 0.7, 0.0) - uEye;
+    float al = dot(q, dir);
+    if (al > 0.0 && al < dist + 2.5) {
+      float b = length(q - dir * al);
+      float h = 1.0 / (1.0 + b * b * 1.1);
+      ink.rgb += uHit * (GOLD * 7.0 * h * h + MAGENTA * 0.9 / (1.0 + b * b * 0.30));
+      ink.a = max(ink.a, sat(uHit * 1.4 * h));
+    }
+  }
+
   // ───────── 素描世界 ─────────
   vec3 sk = vec3(0.0);
   if (cover < 1.0) {
     float chalk;
     sk = sketch(uv, c, g, P, N, dist, isSky, chalk);
     if (uInk >= 0.0) {
-      // 低频预爆：一圈墨晕从水洼向外冲过画面
-      float r = distance(P, uWave.xyz);
+      // 低频预爆：颜料核点燃的一瞬，一圈墨晕从它身上炸开、冲过镜头
+      float r = distance(P, uInkO);
       float k = uInk + (fbm3(P * 0.55) - 0.5) * 5.0;
       float ring = exp(-pow((r - k) / 1.5, 2.0));
       float inn = smoothstep(k + 1.0, k - 5.0, r);
       sk *= 1.0 - 0.62 * ring - 0.16 * inn;
     }
-    if (uDrop.w > 0.0) {
-      // 坠落的颜料滴把周围纸面染上一点红
-      float r = distance(P, uDrop.xyz);
-      vec3 q = uDrop.xyz - uEye;
-      float b = length(cross(q, dir));
-      float halo = 0.55 / (1.0 + pow(b / 0.35, 2.0)) * step(0.0, dot(q, dir));
-      sk = mix(sk, sk * vec3(1.35, 0.32, 0.36) + vec3(0.12, 0.0, 0.01), sat(0.95 * exp(-r * 0.62) + halo * 0.35));
-    }
     if (uHit > 0.0) {
-      // 落地的一瞬，冲击光先于颜料扫过整张画纸；圈外仍是黑白
+      // 落地的一瞬，冲击光贴着地面横扫整条巷子：迎光面炸白，背光面反而更黑
       vec3 o = uWave.xyz + vec3(0.0, 0.7, 0.0) - P;
-      float lit = uHit * (0.45 + 0.55 * max(dot(N, normalize(o)), 0.0)) * (0.55 + 16.0 / (10.0 + dot(o, o)));
-      sk = min(pow(max(sk, vec3(1.0e-3)), vec3(1.0 / (1.0 + 1.5 * lit))) * (1.0 + 0.6 * lit), vec3(1.12));
+      float d2 = dot(o, o);
+      float lam = max(dot(N, o / sqrt(d2)), 0.0);
+      float k = uHit * (60.0 / (24.0 + d2)) * (0.08 + 1.5 * lam);
+      sk = pow(max(sk, vec3(1.0e-3)), vec3(1.0 + 0.35 * uHit)) * (1.0 + 2.6 * k) + vec3(0.92, 0.96, 1.0) * k * c.a * 0.40;
+      sk = min(sk, vec3(1.12));
     }
   }
 
   // ───────── 波前 ─────────
   vec3 rim = vec3(0.0);
+  float smoke = 0.0;
   if (!full && !none) {
-    float w = max(0.02, wd * uPix * 1.2);
-    float grit = noise3(P * 14.0);
-    vec3 pigA = mix(vec3(1.0, 0.03, 0.36), vec3(0.01, 0.62, 1.0), smoothstep(0.35, 0.65, noise3(P * 0.7 + 4.0)));
-    pigA = mix(pigA, vec3(1.0, 0.45, 0.04), smoothstep(0.58, 0.78, noise3(P * 0.9 + 19.0)));
-    // 白热亮边 + 向内衰减的颜料堆积 + 向外的细碎飞沫
-    float e0 = exp(-abs(m) / (0.035 + w));
-    float e1 = m > 0.0 ? exp(-m / 0.42) : exp(m / 0.10);
-    float fl = smoothstep(0.80, 0.90, noise3(P * 6.5 + 2.0) * 0.72 + noise3(P * 17.0) * 0.36) * smoothstep(-2.6, -0.1, m) * step(m, 0.05);
-    rim += mix(vec3(1.0, 0.95, 0.9), pigA * 1.6, 0.35) * e0 * 4.4 * (0.4 + 1.2 * grit);
-    rim += pigA * pigA * e1 * 3.0 * (0.35 + 1.1 * grit);
-    rim += pigA * fl * 4.5;
-    rim *= uShell;
-    cover = max(cover, sat(fl * 0.95 * uShell + e0 * 0.9));
-    // 刚被点燃的表面还带着颜料的饱和余辉
-    hdr += pigA * c.a * 0.22 * exp(-max(m, 0.0) / 1.6) * step(0.0, m) * uShell;
-    // 三维波壳：视线穿过球壳处的雾被照亮，证明它是体积而不是贴在屏幕上的遮罩
+    float px = wd * uPix;
+    // 熔金为主，夹着几段电光蓝；同一处的火边、余温、火星用同一种颜色
+    float el = smoothstep(0.50, 0.60, noise3(P * 0.62 + 4.0));
+    vec3 hot = mix(vec3(1.0, 0.43, 0.055), vec3(0.06, 0.42, 1.0), el);
+    vec3 pig = mix(vec3(1.0, 0.012, 0.30), hot, smoothstep(0.42, 0.66, noise3(P * 0.9 + 19.0)));
+    float grit = noise3(P * 15.0);
+    if (abs(m) < 5.0) {
+      // 一线白热 + 窄窄的一圈余温。亮度给在线上，不给在雾里，所以边缘锐利而不糊
+      float w = 0.018 + px * 0.9;
+      float line = exp(-abs(m) / w), warm = exp(-abs(m) / (0.085 + px));
+      rim += mix(hot, vec3(1.0, 0.84, 0.60), 0.22) * line * 8.0 * (0.30 + 1.4 * grit);
+      rim += hot * warm * 1.7 * (0.3 + 1.2 * grit);
+      // 圈外：纸面先被烤焦，再迸出细碎的火星
+      if (m < 0.0) {
+        sk *= 1.0 - 0.88 * exp(m / 0.75);
+        // 火星的画面尺寸保持在几个像素：按距离取倍频，相邻两级交叉淡化
+        float lf = log2(0.085 / (px * uPxScale));
+        float f0 = exp2(floor(lf)), fk = lf - floor(lf);
+        float s0 = smoothstep(0.80, 0.90, noise3(P * f0 + 2.0)), s1 = smoothstep(0.80, 0.90, noise3(P * f0 * 2.0 + 2.0));
+        float fl = mix(s0, s1, fk) * smoothstep(-2.6, -0.1, m) * smoothstep(0.42, 0.62, noise3(P * 1.7 + 5.0));
+        rim += mix(hot, vec3(1.0, 0.72, 0.40), fl * 0.35) * fl * 9.0;
+        cover = max(cover, fl * 0.9);
+      } else {
+        // 圈内：刚上色的表面还挂着一层湿颜料，越靠边越浓
+        float wet = exp(-m / 0.9);
+        hdr = mix(hdr, hdr * (0.35 + 2.2 * pig) + pig * c.a * c.a * 0.42, wet * 0.8 * min(uShell, 1.0));
+      }
+      cover = max(cover, line * 0.95);
+      rim *= uShell;
+    }
+    // 三维波壳：视线掠过球壳的地方卷着一层浓墨般的烟，本身很暗，只在脊线上透出火光
     vec3 oc = uEye - uWave.xyz;
     float b = dot(oc, dir);
     float cl = sqrt(max(dot(oc, oc) - b * b, 0.0));
@@ -385,13 +436,18 @@ void main() {
         float tt = -b + (i == 0 ? -s : s);
         if (tt > 0.1 && tt < dist) {
           vec3 S = uEye + dir * tt;
-          float veil = pow(fbm3(S * 0.8 + vec3(0.0, -uTime * 1.5, 3.0)), 2.6);
-          vec3 vc = mix(vec3(1.0, 0.08, 0.45), vec3(0.05, 0.65, 1.0), smoothstep(0.4, 0.6, noise3(S * 0.35)));
-          rim += vc * veil * 0.12 * uShell * min(3.0, R / max(s, 0.3));
+          vec3 q = S * 0.75 + vec3(0.0, -uTime * 1.5, 3.0);
+          float v = fbm3(q);
+          float vein = ridge(noise3(q * 2.6 + v * 2.0));
+          vec3 vc = mix(vec3(1.0, 0.03, 0.34), vec3(0.03, 0.34, 1.0), smoothstep(0.42, 0.60, noise3(S * 0.35)));
+          float a = smoothstep(0.40, 0.74, v) * 0.30 * uShell * min(2.2, R / max(s, 0.3)) * smoothstep(0.1, 1.6, tt);
+          a = sat(a);
+          rim = mix(rim, vc * (0.045 + 0.9 * vein * vein * vein), a * 0.85);
+          smoke = max(smoke, a);
         }
       }
     }
   }
-  oC = vec4(hdr * cover + rim + scat * (1.0 - cover) * 0.35, cover);
-  oS = vec4(sk * (1.0 - cover) * uPaper, 1.0);
+  oC = vec4((hdr * cover + scat * (1.0 - cover) * 0.35) * (1.0 - smoke) + rim + ink.rgb, cover);
+  oS = vec4(sk * (1.0 - cover) * (1.0 - ink.a) * (1.0 - smoke) * uPaper, 1.0);
 }`;

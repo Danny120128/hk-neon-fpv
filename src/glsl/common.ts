@@ -141,21 +141,26 @@ float waveCoarse(vec3 P) {
   vec3 d = P - uWave.xyz;
   return uWave.w - length(d);
 }
-/** 泼溅状的半径起伏：大瓣 + 中等撕裂 + 细碎毛边 */
+float ridge(float n) { n = 1.0 - abs(2.0 * n - 1.0); return n * n; }
+/**
+ * 被撕开的边界：大瓣定轮廓，沿放射方向拉长的裂口定走势，三维脊状噪声把边缘咬碎。
+ * 边界附近的零线会断成许多孤岛——圈外先烧穿几个洞，圈内还剩几片没烧完的纸。
+ */
 float waveField(vec3 P) {
   if (uWave.w > 400.0) return 400.0;
   if (uWave.w < 0.0) return -400.0;
   vec3 d = P - uWave.xyz;
   float r = length(d);
   vec3 dir = d / max(r, 0.01);
-  float big = noise3(dir * 2.6 + vec3(3.1, 7.7, 1.9)) - 0.5;
-  float spike = noise3(dir * 8.5 + vec3(9.2, 1.4, 4.4));
-  spike = spike * spike * spike;
   float R = uWave.w;
   float amp = 1.0 - exp(-R * 0.16);
-  float m = R * (1.0 + 0.34 * big * amp + 0.42 * (spike - 0.12) * amp) - r;
-  m += (fbm3(P * 1.25 + 2.7) - 0.5) * 2.2 * amp;
-  m += (fbm3(P * 5.2 + 8.1) - 0.5) * 0.62 * amp;
+  float big = noise3(dir * 2.6 + vec3(3.1, 7.7, 1.9)) - 0.5;
+  float rip = ridge(noise3(dir * 7.5 + vec3(9.2, 1.4, r * 0.10)));
+  float m = R * (1.0 + (0.30 * big + 0.30 * (rip * rip - 0.22)) * amp) - r;
+  // 离边界远的地方不必算细节
+  if (abs(m) > 5.0) return m;
+  float n0 = noise3(P * 1.15 + 2.7), n1 = ridge(noise3(P * 2.9 + 8.1)), n2 = ridge(noise3(P * 7.3 + 1.7)), n3 = noise3(P * 19.0);
+  m += ((n0 - 0.5) * 2.0 + (n1 - 0.32) * 1.35 + (n2 - 0.32) * 0.55 * (0.4 + n1) + (n3 - 0.5) * 0.16) * amp;
   return m;
 }
 `;

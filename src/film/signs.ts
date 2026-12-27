@@ -1,3 +1,4 @@
+import {keyed} from '../world/math';
 import {hash} from '../world/rng';
 import {Sign} from '../world/world';
 import {T, clap, downbeat, kick} from './timeline';
@@ -53,5 +54,6 @@ export class SignBoard {
 /** 常亮光源（店铺、灯罩、路灯）的总增益：素描阶段压低，城市点燃后再放开 */
 export const ambientGain = (t: number): number => {
   if (t < T.drop) return 0.55;
-  return 0.8 + 0.22 * downbeat(t, 0.35) + 0.1 * kick(t, 0.2);
+  // 巷子里先让霓虹当主光，店铺的暖白光压住，冲进大街再放开
+  return keyed([[T.drop, 0.46], [T.kick2, 0.56], [T.street, 0.8]], t) + 0.22 * downbeat(t, 0.35) + 0.1 * kick(t, 0.2);
 };

@@ -124,7 +124,7 @@ void main() {
   vec2 t = L > 1e-3 ? d / L : vec2(0.0, 1.0);
   float dist = distance(pm, uEye);
   // 贴着镜头飞过的颜料滴会变成一根粗管子：越近越细，直至隐去
-  float r = mix(0.010, 0.05, aSeed.w * aSeed.w * aSeed.w) / (dist * uPix) * smoothstep(0.4, 2.6, dist);
+  float r = mix(0.006, 0.034, pow(aSeed.w, 4.0)) / (dist * uPix) * smoothstep(0.9, 5.0, dist);
   float w = max(r, 0.9);
   vec2 n = vec2(-t.y, t.x);
   vec2 s = mix(sa, sb, position.x) + t * (position.x * 2.0 - 1.0) * w + n * position.y * w;
@@ -132,8 +132,9 @@ void main() {
   vS = vec2(position.x * 2.0 - 1.0, position.y);
   vD = dist;
   float h = fract(aSeed.x * 17.3 + aSeed.w * 5.1);
-  vec3 c = h < 0.34 ? vec3(1.0, 0.04, 0.4) : h < 0.6 ? vec3(0.03, 0.7, 1.0) : h < 0.82 ? vec3(1.0, 0.42, 0.04) : vec3(0.35, 0.08, 1.0);
-  vCol = c * (r / w) * (2.0 * w) / (L + 2.0 * w) * 16.0 * exp(-x * 2.4);
+  vec3 c = h < 0.42 ? vec3(1.0, 0.012, 0.30) : h < 0.78 ? vec3(1.0, 0.38, 0.035) : vec3(0.03, 0.34, 1.0);
+  c = mix(c, vec3(1.0, 0.82, 0.55), exp(-x * 14.0));
+  vCol = c * (r / w) * (2.0 * w) / (L + 2.0 * w) * (6.5 + 14.0 * exp(-x * 7.0)) * exp(-x * 2.0);
 }`;
 
 export const SPLASH_FRAG = /* glsl */ `
@@ -147,7 +148,7 @@ layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oS;
 void main() {
   if (vD > texelFetch(tG, ivec2(gl_FragCoord.xy), 0).z) discard;
-  float a = 1.0 - vS.y * vS.y;
-  oC = vec4(mix(vCol, vec3(max(vCol.r, max(vCol.g, vCol.b))), a * a * 0.45) * a, 0.0);
+  float a = (1.0 - vS.y * vS.y) * smoothstep(1.0, 0.3, abs(vS.x));
+  oC = vec4(mix(vCol, vec3(max(vCol.r, max(vCol.g, vCol.b))), a * a * 0.12) * a * 1.35, 0.0);
   oS = vec4(0.0);
 }`;

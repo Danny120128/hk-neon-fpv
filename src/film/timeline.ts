@@ -30,7 +30,8 @@ export const beatTime = (beat: number): number => (beatFrame(beat) - SHUTTER / 2
 
 /** 结构点（单位：秒） */
 export const T = {
-  subBoom: beatTime(-1), //  1.53s  低频预爆：第一滴墨
+  paint: beatTime(-2.5), //  0.56s  第一记拍掌：颜料核从头顶掠进画面
+  subBoom: beatTime(-1), //  1.53s  低频预爆：颜料核点燃、加速
   drop: beatTime(0), //      2.17s  第 1 小节：色彩炸开
   clap1: beatTime(1), //     2.80s  第二波涌出，淹没整条巷
   kick2: beatTime(2.5), //   3.78s  穿水管/货箱缝
