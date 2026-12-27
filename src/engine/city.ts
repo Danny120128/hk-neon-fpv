@@ -75,6 +75,7 @@ export class CityScene {
       if (!c) throw new Error(`船只模型不存在: ${b.key}`);
       const it = this.upload(c);
       it.boat = i;
+      if (b.until !== undefined) it.to = b.until;
       this.items.push(it);
     });
     this.buildGround();

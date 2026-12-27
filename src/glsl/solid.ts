@@ -429,10 +429,13 @@ void main() {
       float t = z / max(d.z, 0.12);
       if (t < length(vec3(q.xy - q0, q.z)) + 0.05) {
         float sx = fract(s.x / 0.82) * 0.82;
-        float seat = step(0.16, sx) * step(sx, 0.62) * step(s.y, -0.02 - 0.05 * smoothstep(0.2, 0.0, min(sx - 0.16, 0.62 - sx)));
+        float ed = min(sx - 0.16, 0.62 - sx);
+        float seat = step(0.0, ed) * step(s.y, -0.05 - 0.10 * pow(smoothstep(0.12, 0.0, ed), 2.0));
+        vec3 sc = mix(vec3(0.030, 0.048, 0.115), vec3(0.075, 0.115, 0.24), smoothstep(-0.55, -0.04, s.y));
+        sc *= 0.55 + 0.45 * smoothstep(0.0, 0.07, ed) + 0.35 * smoothstep(0.03, 0.0, abs(s.y + 0.13)) ;
         float rider = step(0.45, h1(floor(s.x / 0.82) * 3.1 + seed * 7.0 + float(i) * 13.0));
         float hd = smoothstep(0.012, -0.012, length(vec2(sx - 0.39, s.y - 0.16)) - 0.105);
-        c = mix(c, vec3(0.05, 0.09, 0.2) * (i == 0 ? 0.9 : 0.6), seat);
+        c = mix(c, sc * (i == 0 ? 0.75 : 0.45), seat);
         c = mix(c, vec3(0.03, 0.025, 0.025), hd * rider);
         float pole = smoothstep(0.022, 0.012, abs(sx - 0.05)) * float(1 - i);
         c = mix(c, vec3(1.0, 0.62, 0.05) * 0.8, pole);
@@ -506,6 +509,7 @@ void main() {
       float letters = step(0.35, h2(floor(vUv * vec2(4.2, 1.0) + seed))) * step(0.16, vUv.y) * step(vUv.y, 0.36) * step(k, 0.45);
       alb = mix(base, vec3(0.92), letters);
       tone = 0.5 + 0.3 * lum(alb);
+      back = alb * (fluence(vP + N * 1.4) * 0.7 + 0.11);
     } else {
       vec2 g = floor(vUv * vec2(6.0, 9.0));
       float blk = step(0.5, h2(g + seed));
@@ -599,6 +603,20 @@ void main() {
 
 // ───────────────────────── 6：车漆 / 车窗玻璃 ─────────────────────────
 const COAT = /* glsl */ `
+/** 街谷反射：反射光线落到两侧楼面，取该处光场的颜色，再切成一块块招牌形状的亮斑 */
+vec3 canyon(vec3 P, vec3 R) {
+  float xw = R.x > 0.0 ? -1.4 : -17.6;
+  float t = clamp((xw - P.x) / (abs(R.x) > 1e-3 ? R.x : 1e-3), 0.4, 70.0);
+  vec3 Q = P + R * t;
+  vec3 f = fluence(Q) * exp(-max(Q.y - 20.0, 0.0) * 0.2);
+  vec2 g = vec2(Q.z / 1.7 + h1(floor(Q.y / 3.3) + 2.0) * 3.0, Q.y / 3.3);
+  vec2 q = abs(fract(g) - 0.5);
+  vec3 h = h32(floor(g) + (R.x > 0.0 ? 5.0 : 61.0));
+  float blur = min(0.09 + 0.004 * t, 0.3);
+  float box = smoothstep(0.36 + blur, 0.36 - blur, q.x) * smoothstep(0.40 + blur, 0.40 - blur, q.y);
+  vec3 c = f * (0.10 + step(0.38, h.x) * 1.7 * box * (0.4 + h.y));
+  return max(mix(vec3(lum(c)), c, 1.7), 0.0);
+}
 void main() {
   int id = int(vDat.x + 0.5);
   vec3 N = normalize(vN);
@@ -606,7 +624,7 @@ void main() {
   // 雨珠：高频法线扰动，只在近处可见
   float dist = distance(vP, uEye);
   float bead = smoothstep(0.62, 0.78, vnoise(vLp.xz * 46.0 + vLp.y * 31.0)) * (1.0 - smoothstep(6.0, 16.0, dist));
-  vec3 Nb = normalize(N + (vec3(vnoise(vLp.zy * 90.0), vnoise(vLp.xy * 90.0 + 7.0), vnoise(vLp.xz * 90.0 + 3.0)) - 0.5) * bead * 1.4);
+  vec3 Nb = normalize(N + (vec3(vnoise(vLp.zy * 90.0), vnoise(vLp.xy * 90.0 + 7.0), vnoise(vLp.xz * 90.0 + 3.0)) - 0.5) * bead * 0.8);
   float F = 0.05 + 0.95 * pow(1.0 - max(dot(Nb, V), 0.0), 5.0);
   vec3 refl = envSpec(vP, reflect(-V, Nb), 0.08);
   vec3 c;
@@ -618,7 +636,15 @@ void main() {
     vec3 E, L, Lc;
     lightAt(vP, Nb, E, L, Lc);
     E += uAmb;
+    // 清漆层像镜子：沿街霓虹在车身上拖成流光，近处招牌再把整片漆面染上颜色
+    bool street = vP.x < 0.5 && vP.z > -130.0 && vP.y < 6.0;
+    if (street) {
+      vec3 Nw = normalize(Nb + (vec3(0.0, vnoise(vLp.zy * vec2(1.7, 6.0)), vnoise(vLp.zy * vec2(2.3, 5.0) + 9.0)) - vec3(0.0, 0.5, 0.5)) * 0.022);
+      refl = canyon(vP, reflect(-V, Nw));
+      F = 0.05 + 0.95 * pow(1.0 - max(dot(Nw, V), 0.0), 3.8);
+    }
     c = vCol * E / PI * 2.2 + refl * (F * 1.1 + 0.05);
+    if (street) c = c * vec3(1.15, 1.0, 1.0) + vCol * (fluence(vP + N * 1.4) * 0.75 + 0.085);
     vec3 H = normalize(L + V);
     c += Lc * pow(max(dot(Nb, H), 0.0), 160.0) * 1.2;
     tone = 0.3 + 0.55 * lum(vCol) + 0.25 * smoothstep(0.4, 1.0, N.y);

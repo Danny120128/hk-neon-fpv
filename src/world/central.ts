@@ -617,26 +617,66 @@ export const cruise = (w: World, key: string): void => {
   }
 };
 
-/** 对岸九龙：只在俯冲出海的一秒里作为远景灯火出现 */
+/**
+ * 对岸九龙。冲出海堤的那一下重拍，从尖沙咀向两侧通电（见 tower.ts 的 power）。
+ * 岸线在东端向南弯回来，机头甩过海面的一秒里地平线上始终有灯火。
+ */
+const KOWLOON_SHORE: [number, number][] = [[-1180, -1170], [-640, -1235], [-180, -1215], [330, -1205], [720, -1120], [1020, -940], [1180, -690], [1190, -470]];
 const kowloon = (w: World): void => {
   const rng = new Rng(852);
   w.chunk('k:0');
-  for (let i = 0; i < 96; i++) {
-    const x = -1000 + i * 21 + rng.range(-6, 6);
-    const h = rng.range(26, 78) * (1 + 0.7 * Math.exp(-(((x - 60) / 240) ** 2)));
-    block(w, x, -1560 - rng.range(0, 90), rng.range(13, 22), 16, 0, h, tower(rng.chance(0.6) ? TOWER.HOME : TOWER.OFFICE, rng.pick(TINTS), rng.range(1, 90), h), null);
+  let next = 0;
+  for (let i = 0; i + 1 < KOWLOON_SHORE.length; i++) {
+    const [ax, az] = KOWLOON_SHORE[i];
+    const [bx, bz] = KOWLOON_SHORE[i + 1];
+    const L = Math.hypot(bx - ax, bz - az);
+    const [nx, nz] = [(bz - az) / L, -(bx - ax) / L]; // 背海一侧
+    for (; next < L; next += rng.range(15, 23)) {
+      const u = next / L;
+      for (let row = 0; row < 3; row++) {
+        const back = 22 + row * 34 + rng.range(-5, 5);
+        const x = mix(ax, bx, u) + nx * back + rng.range(-6, 6);
+        const z = mix(az, bz, u) + nz * back;
+        const env = 1 + 1.1 * Math.exp(-(((x + 290) / 150) ** 2)) + 0.8 * Math.exp(-(((x - 70) / 190) ** 2));
+        const h = rng.range(24, 58) * env * (0.62 + row * 0.34);
+        const kind = rng.f();
+        const st = kind < 0.42 ? TOWER.HOME : kind < 0.80 ? TOWER.OFFICE : kind < 0.88 ? TOWER.GOLD : kind < 0.94 ? TOWER.GRID : TOWER.FINS;
+        block(w, x, z, rng.range(13, 21), rng.range(13, 19), 0, h, tower(st, rng.pick(TINTS), rng.range(1, 90), h), null);
+      }
+    }
+    next -= L;
   }
-  block(w, 210, -1580, 34, 34, 0, 280, tower(TOWER.FINS, hex(0xb9c9d8), 44, 280), null);
-  w.g.box(WORLD, 0, 1, -1530, 2400, 2, 3, tower(TOWER.PLAIN, hex(0x707a80), 2, 4), SKIP.V0);
+  // 环球贸易广场（整面灯光幕墙）、尖沙咀海旁的几栋地标与巨型外墙屏幕
+  const mark = (x: number, z: number, sx: number, h: number, st: number, col: V3, mode: number): void => {
+    block(w, x, z, sx, sx, 0, h, tower(st, hex(0x8ba0b2), x * 0.13 + 40, h), null);
+    for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) line(w.g, [x + (i * sx) / 2, 0, z + (j * sx) / 2], [x + (i * sx) / 2, h, z + (j * sx) / 2], 0.5, edge(col, 9, mode, x));
+  };
+  mark(-300, -1190, 34, 284, TOWER.MEDIA, [0.25, 0.65, 1], 3);
+  mark(-222, -1196, 24, 158, TOWER.GOLD, [1, 0.5, 0.14], 1);
+  mark(66, -1180, 24, 152, TOWER.RAINBOW, [1, 0.1, 0.45], 2);
+  mark(400, -1172, 22, 118, TOWER.FINS, [0.2, 1, 0.6], 1);
+  block(w, -40, -1186, 66, 12, 0, 40, tower(TOWER.MEDIA, hex(0x59687a), 91, 40), null);
+  block(w, 190, -1184, 54, 12, 0, 46, tower(TOWER.MEDIA, hex(0x59687a), 92, 46), null);
+  block(w, -470, -1200, 58, 12, 0, 36, tower(TOWER.MEDIA, hex(0x59687a), 93, 36), null);
+  block(w, 780, -1090, 50, 12, 0, 40, tower(TOWER.MEDIA, hex(0x59687a), 94, 40), null);
+  for (let i = 0; i + 1 < KOWLOON_SHORE.length; i++) {
+    const [ax, az] = KOWLOON_SHORE[i];
+    const [bx, bz] = KOWLOON_SHORE[i + 1];
+    line(w.g, [ax, 3, az], [bx, 3, bz], 0.45, edge([1, 0.66, 0.32], 7, 0));
+  }
 };
 
 /** 海上的船：pos 为 T.finale 时刻的位置，之后按匀速推算 */
-export interface Boat {key: string; pos: V3; vel: V3; yaw: number; bob: number}
+export interface Boat {key: string; pos: V3; vel: V3; yaw: number; bob: number; /** 只在此刻之前出现 */ until?: number}
 export const BOATS: Boat[] = [
   {key: 'w:ferry', pos: [-22.5, 0, -413], vel: [0, 0, -4.5], yaw: 0, bob: 1.0},
   {key: 'w:ferry', pos: [96, 0, -612], vel: [-5, 0, 0], yaw: Math.PI / 2, bob: 0.7},
   {key: 'w:junk', pos: [33, 0, -978], vel: [-1.2, 0, 0], yaw: 0.2, bob: 0.4},
   {key: 'w:cruise', pos: [318, 0, -505], vel: [0, 0, 1.2], yaw: 0.27, bob: 0.25},
+  // 机头甩过海面时的中景：三艘夜航渡轮，回望开始后就在画外
+  {key: 'w:ferry', pos: [150, 0, -474], vel: [6, 0, 0], yaw: -Math.PI / 2, bob: 0.8, until: T.clap13 + 0.45},
+  {key: 'w:ferry', pos: [74, 0, -566], vel: [-5, 0, -1], yaw: 1.35, bob: 0.9, until: T.clap13 + 0.45},
+  {key: 'w:ferry', pos: [-150, 0, -640], vel: [5, 0, 0], yaw: -1.4, bob: 0.7, until: T.clap13 + 0.45},
 ];
 export const boatAt = (b: Boat, t: number): V3 => {
   const x = t - T.finale;

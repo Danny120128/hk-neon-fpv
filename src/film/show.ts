@@ -67,5 +67,11 @@ export const BEAMS: Beam[] = (() => {
       });
     }
   });
+  // 九龙沿岸的探照灯：冲出海堤的重拍齐射，照亮整片海面
+  for (let i = 0; i < 18; i++) {
+    const x = -640 + i * 74 + (hash(i, 21) - 0.5) * 30;
+    const col = i % 3 === 0 ? NEON.cyan : i % 3 === 1 ? NEON.magenta : NEON.blue;
+    out.push({o: [x, 34 + 40 * hash(i, 23), -1185], yaw: (hash(i, 25) - 0.5) * 1.3, pitch: 0.62 + 0.62 * hash(i, 27), sweep: (hash(i, 29) - 0.5) * 0.9, col, group: 3, len: 620});
+  }
   return out;
 })();

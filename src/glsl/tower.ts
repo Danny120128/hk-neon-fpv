@@ -3,10 +3,16 @@ const CITY_HEAD = /* glsl */ `
 uniform vec4 uPulse;  // x 底鼓 y 拍掌 z 小节重拍 w 连续拍数
 uniform vec4 uIgn;    // 点亮波：起点 xyz + 半径
 uniform float uSince; // 距离上一次底鼓的秒数
+uniform vec4 uKow;    // 九龙：x 通电半径 y 天空辉光 z 探照灯
 uniform float uPix;
 
 /** 第 3 小节第一拍，整片中环由近及远通电 */
 float power(vec3 P, float seed) {
+  // 第 4 小节第一拍：对岸从尖沙咀向两侧亮起
+  if (P.z < -990.0 || P.x > 640.0) {
+    float k = uKow.x - length(P.xz - vec2(-30.0, -1200.0)) - (h1(seed * 3.1) - 0.5) * 50.0;
+    return 0.16 + smoothstep(0.0, 16.0, k) * (2.0 + 3.4 * exp(-max(k, 0.0) / 110.0));
+  }
   if (uIgn.w > 1500.0) return 1.0;
   float x = uIgn.w - distance(P, uIgn.xyz) - (h1(seed * 3.1) - 0.5) * 16.0;
   return 0.05 + smoothstep(0.0, 5.0, x) * (0.95 + 2.4 * exp(-max(x, 0.0) / 26.0));
@@ -204,7 +210,6 @@ void main() {
   }
   emit(c, N, 0.5);
 }`;
-export const TOWER_HEAD = CITY_HEAD;
 
 /** 轮廓灯：常亮 / 随底鼓 / 随拍掌 / 自下而上的追光 */
 export const EDGE_FRAG = /* glsl */ `
@@ -220,7 +225,7 @@ void main() {
     float y = vP.y;
     k = 0.42 + 1.9 * exp(-pow((y - uSince * 240.0) / 17.0, 2.0)) + 0.55 * uPulse.z;
   }
-  float pw = vP.z < -500.0 || vP.y < 9.0 ? 1.0 : power(vP, vDat.y);
+  float pw = (vP.z < -500.0 && vP.z > -990.0) || (vP.y < 9.0 && vP.z > -990.0 && vP.x < 640.0) ? 1.0 : power(vP, vDat.y);
   vec3 lin = vCol;
   float nv = max(dot(N, V), 0.0);
   vec3 c = mix(lin, vec3(1.0), 0.38 * nv * nv) * vDat.z * k * pw * 1.15;

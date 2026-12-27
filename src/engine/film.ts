@@ -35,7 +35,7 @@ export interface FrameStats {
   max: number;
 }
 
-const DROP_BAND = {rain: 12000, splash: 900};
+const DROP_BAND = {rain: 17000, splash: 900};
 
 /** 城市通道用到的一组中间缓冲；主画面与茶餐厅窗外各有一套 */
 interface Rig {
@@ -138,7 +138,8 @@ export class Film {
       uDraw: {value: 1}, uBoil: {value: 0}, uInk: {value: -1}, uDrop: {value: new THREE.Vector4(0, 0, 0, 0)},
       uFogA: {value: new THREE.Vector4(0.02, 0.0005, 0.006, 1)}, uFogCol: {value: new THREE.Vector3()}, uFogB: {value: new THREE.Vector4()}, uFogK: {value: 0}, uShell: {value: 0}, uPaper: {value: 1},
       uVP0: {value: this.vpSub[0]}, uVP1: {value: this.vpSub[1]}, uT: {value: new THREE.Vector3()}, uT0: {value: T.drop},
-      uPulse: {value: new THREE.Vector4()}, uIgn: {value: new THREE.Vector4(-7, 20, -60, 0)}, uSince: {value: 9},
+      uVPa: {value: new THREE.Matrix4()}, uVPb: {value: new THREE.Matrix4()}, uTf: {value: new THREE.Vector3()},
+      uPulse: {value: new THREE.Vector4()}, uIgn: {value: new THREE.Vector4(-7, 20, -60, 0)}, uSince: {value: 9}, uKow: {value: new THREE.Vector4()},
       uBoatA: {value: new THREE.Vector4()}, uBoatB: {value: new THREE.Vector4()}, uBeams: {value: 0},
       uShellP: {value: SHELLS.map((x) => new THREE.Vector4(...x.p, x.t))}, uShellC: {value: SHELLS.map((x) => new THREE.Vector4(...x.col, x.r))}, uShellK: {value: SHELLS.map((x) => new THREE.Vector4(...x.core, x.kind))}, uFire: {value: 0},
       uBoxC: {value: new THREE.Vector3()}, uBox: {value: new THREE.Vector3(34, 20, 34)}, uWind: {value: new THREE.Vector3(0.9, -9.2, 0.7)}, uRainGain: {value: 1},
@@ -275,16 +276,20 @@ export class Film {
     u.uShell.value = t < T.drop ? 0 : keyed([[T.drop, 1.7], [T.drop + 0.35, 1.0], [T.clap1 - 0.02, 0.8], [T.clap1, 1.5], [T.clap1 + 0.5, 0.8]], t);
     u.uPaper.value = keyed([[T.drop, 1], [T.drop + 0.35, 0.72], [T.clap1, 0.5], [T.clap1 + 0.4, 0.34]], t);
     const street = window ? 1 : 1 - smooth(T.clap7, T.central + 0.2, t);
-    u.uFogA.value.set(keyed([[T.drop, 0.030], [T.street, 0.021], [T.clap7, 0.017]], t) * street * (window ? 0.6 : 1), keyed([[T.clap7, 0.0006], [T.clap9, 0.00115], [T.harbour, 0.0009], [T.finale, 0.00075]], t), 0.0065, window ? 0.10 : 0.26);
+    u.uFogA.value.set(keyed([[T.drop, 0.030], [T.street, 0.021], [T.clap7, 0.017]], t) * street * (window ? 0.6 : 1), keyed([[T.clap7, 0.0006], [T.clap9, 0.00115], [T.clap11, 0.0010], [T.harbour, 0.0005], [T.clap13, 0.0006], [T.clap13 + 0.4, 0.0009], [T.finale, 0.00075]], t), 0.0065, window ? 0.10 : 0.26);
     u.uFogCol.value.set(0.050, 0.032, 0.052).multiplyScalar(1 + 0.5 * downbeat(t, 0.4));
     const fire = fireGlow(t);
     const lowFog = 1.0 + 0.45 * downbeat(t, 0.45) + 0.25 * kick(t, 0.2) + 0.25 * fire;
     u.uFogB.value.set(0.17 * lowFog, 0.082 * lowFog, 0.105 * lowFog, window || t < T.clap7 ? 0 : 20);
-    u.uFogK.value = keyed([[T.clap7, 0.0034], [T.kick10, 0.0030], [T.harbour, 0.0018], [T.clap13, 0.0011], [T.finale, 0.0009]], t);
+    u.uFogK.value = keyed([[T.clap7, 0.0034], [T.kick10, 0.0030], [T.clap11, 0.0020], [T.harbour, 0.0006], [T.clap13, 0.0011], [T.finale, 0.0009]], t);
     u.uSky.value.set(1 + 0.25 * fire, 1, 0.7 * downbeat(t, 0.4) + 0.25 * kick(t, 0.2) + 0.55 * fire, t);
     const last = KICK_TIMES.filter((x) => x <= t).pop();
     u.uSince.value = last === undefined ? 9 : t - last;
     u.uPulse.value.set(kick(t, 0.22), clap(t, 0.16), downbeat(t, 0.4), Math.max(0, (t - T.drop) * (BPM / 60)));
+    // 第 4 小节第一拍：九龙通电 + 探照灯齐射，机头转回港岛后收掉
+    const kx = t - T.harbour;
+    const kow = kx < 0 ? 0 : 1 - smooth(T.clap13 + 0.4, T.clap13 + 0.75, t);
+    u.uKow.value.set(kx < 0 ? 0 : 300 * (1 - Math.exp(-kx / 0.03)) + 2600 * kx, kow * (1 + 0.9 * downbeat(t, 0.25)), kow * smooth(0, 0.05, kx), 0);
     u.uBeams.value = smooth(T.kick10, T.kick10 + 0.05, t) * keyed([[T.kick10, 0.55], [T.clap13, 0.75], [T.finale, 1.0]], t);
   }
 
@@ -372,6 +377,14 @@ export class Film {
     viewProj(this.vpSub[0], view(t0), aspect, near, far, jx, jy);
     viewProj(this.vpSub[1], view(t1), aspect, near, far, jx, jy);
     u.uT.value.set(t0, t1, t);
+    if (t < T.drop + 1.6) {
+      // 素描段的雨丝按整次曝光画一笔（见 rain.ts）
+      const f0 = clock((frame - SHUTTER / 2) / FPS);
+      const f1 = clock((frame + SHUTTER / 2) / FPS);
+      viewProj(u.uVPa.value, view(f0), aspect, near, far, jx, jy);
+      viewProj(u.uVPb.value, view(f1), aspect, near, far, jx, jy);
+      u.uTf.value.set(f0, f1, clock(frame / FPS));
+    }
     u.uBoxC.value.set(c.pos[0] + c.fwd[0] * 11, c.pos[1] + c.fwd[1] * 8, c.pos[2] + c.fwd[2] * 11);
     u.uRainGain.value = 11;
     r.setRenderTarget(rig.comp);

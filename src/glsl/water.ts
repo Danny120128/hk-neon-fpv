@@ -111,6 +111,7 @@ void main() {
   float F = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
   // 粗糙海面在掠射角的菲涅耳会被浪坡压低
   F = mix(F, F * 0.74, sat(rough * 6.0));
+  F = max(F, 0.05);
   vec3 body = vec3(0.0016, 0.0050, 0.0068) + vec3(0.010, 0.014, 0.020) * sat(n.y * 2.0 + 0.2);
   vec3 col = body + refl * F * 1.28;
   float foam = wk * smoothstep(0.42, 0.75, fbm2(p * 1.7 + t * 0.4));

@@ -22,14 +22,16 @@ uniform float uTime;
 uniform float uPix;
 uniform vec4 uPulse;
 uniform float uBeams;
+uniform vec4 uKow;
 out vec3 vP;
 out vec3 vC;
 out vec2 vS;
 void main() {
   float yaw = aD.x + aD.z * sin(uTime * 1.15 + aD.w * 6.0);
   float pit = aD.y + 0.10 * sin(uTime * 0.9 + aD.w * 11.0);
-  // 朝维港方向（-Z）射出
-  vec3 d = vec3(sin(yaw) * cos(pit), sin(pit), -cos(yaw) * cos(pit));
+  // 港岛朝 -Z 射出激光；九龙（group 3）朝 +Z 射出更粗的探照灯
+  bool kow = aC.w > 2.5;
+  vec3 d = vec3(sin(yaw) * cos(pit), sin(pit), (kow ? 1.0 : -1.0) * cos(yaw) * cos(pit));
   float s = position.x * position.x;
   vec3 c = aO.xyz + d * s * aO.w;
   vec3 side = normalize(cross(d, uEye - c));
@@ -37,6 +39,11 @@ void main() {
   vP = c + side * position.y * w;
   float g = aC.w < 1.5 ? uPulse.x : uPulse.y;
   vC = aC.rgb * (0.25 + 1.25 * g + 0.5 * uPulse.z) * uBeams * (0.35 / w + 0.25);
+  if (kow) {
+    w = 1.5 + 11.0 * s;
+    vP = c + side * position.y * w;
+    vC = aC.rgb * uKow.z * (0.30 + 0.55 * uPulse.x + 0.75 * uPulse.z) / (0.55 + 1.6 * s);
+  }
   vS = vec2(s, position.y);
   gl_Position = uVP * vec4(vP, 1.0);
 }`;

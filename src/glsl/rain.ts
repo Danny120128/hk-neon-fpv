@@ -13,6 +13,9 @@ in vec4 aSeed;
 uniform mat4 uVP0;
 uniform mat4 uVP1;
 uniform vec3 uT;       // 子帧起、止、中点
+uniform mat4 uVPa;     // 整次曝光起、止时刻的相机
+uniform mat4 uVPb;
+uniform vec3 uTf;      // 整次曝光的起、止、中点
 uniform vec3 uBoxC;
 uniform vec3 uBox;
 uniform vec3 uWind;
@@ -27,8 +30,13 @@ void main() {
   vec3 vel = uWind * (0.82 + 0.36 * aSeed.w);
   vec3 o = uBoxC - uBox * 0.5;
   vec3 pm = o + mod(aSeed.xyz * uBox + vel * uT.z - o, uBox);
-  vec3 p0 = pm + vel * (uT.x - uT.z), p1 = pm + vel * (uT.y - uT.z);
-  vec4 a = uVP0 * vec4(p0, 1.0), b = uVP1 * vec4(p1, 1.0);
+  // 圈外是"画"出来的雨：每个子帧都落同一笔——雨滴在整次曝光里真正划过的那条线
+  float ck = uWave.w > 400.0 ? 1.0 : smoothstep(-0.4, 0.4, waveCoarse(pm));
+  bool drawn = ck < 0.5;
+  vec3 pf = pm + vel * (uTf.z - uT.z);
+  vec3 p0 = drawn ? pf + vel * (uTf.x - uTf.z) * 1.6 : pm + vel * (uT.x - uT.z);
+  vec3 p1 = drawn ? pf + vel * (uTf.y - uTf.z) * 1.6 : pm + vel * (uT.y - uT.z);
+  vec4 a = (drawn ? uVPa : uVP0) * vec4(p0, 1.0), b = (drawn ? uVPb : uVP1) * vec4(p1, 1.0);
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   vCol = vec3(0.0); vS = vec2(0.0); vD = 0.0; vK = 0.0;
   if (a.w < 0.12 || b.w < 0.12) return;
@@ -50,11 +58,8 @@ void main() {
   float roof = 1.0;
   vec3 f = fluence(pm) * 1.5 + uAmb * 6.0;
   vCol = f * e * fade * uRainGain * roof * (0.5 + aSeed.w);
-  vK = smoothstep(-0.4, 0.4, uWave.w > 400.0 ? 1.0 : waveCoarse(pm));
-  vCol = vec3(vCol);
-  
-  vD = dist;
-  vK = vK + 2.0 * floor(min(e * fade * 60.0, 255.0));
+  float chalk = min(r / w * 2.4, 1.0) * fade * (0.25 + 0.75 * aSeed.w);
+  vK = ck + 2.0 * floor(chalk * 200.0);
 }`;
 
 export const RAIN_FRAG = /* glsl */ `
@@ -72,9 +77,11 @@ void main() {
   if (vD > z) discard;
   float a = 1.0 - vS.y * vS.y;
   float cover = mod(vK, 2.0);
-  float e = floor(vK * 0.5) / 60.0;
+  float e = floor(vK * 0.5) / 200.0;
   oC = vec4(vCol * a * min(cover, 1.0), 0.0);
-  oS = vec4(vec3(0.80, 0.86, 0.95) * a * e * 0.9 * (1.0 - min(cover, 1.0)), 0.0);
+  // 笔触两端收尖
+  float taper = smoothstep(1.0, 0.45, abs(vS.x));
+  oS = vec4(vec3(0.80, 0.86, 0.95) * a * e * taper * 0.42 * (1.0 - min(cover, 1.0)), 0.0);
 }`;
 
 /** 颜料落地炸起的水冠与飞溅：确定性弹道，自发光 */

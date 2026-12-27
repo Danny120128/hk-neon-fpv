@@ -123,7 +123,7 @@ vec3 sketch(vec2 uv, vec4 c, vec4 g, vec3 P, vec3 N, float dist, bool isSky, out
   float grain = textureLod(uNoise, px / 256.0 * 1.35, 0.0).a;
   float grain2 = textureLod(uNoise, px / 256.0 * 0.52 + 0.17, 0.0).b;
 
-  float tone = isSky ? 0.74 - 0.16 * smoothstep(0.55, 1.0, uv.y) : c.a;
+  float tone = isSky ? 0.46 - 0.16 * smoothstep(0.55, 1.0, uv.y) : c.a;
   float rad = length((uv - vec2(0.5, 0.52)) * vec2(uRes.x / uRes.y, 1.0));
   // 起稿顺序：先透视骨架线，再排线，最后渲淡墨
   float n = rad * 0.62 + (vnoise(px * 0.011) - 0.5) * 0.35 + (vnoise(px * 0.05) - 0.5) * 0.12;
@@ -132,9 +132,9 @@ vec3 sketch(vec2 uv, vec4 c, vec4 g, vec3 P, vec3 N, float dist, bool isSky, out
   float rWash = smoothstep(0.0, 0.45, uDraw * 1.6 - n - 0.42);
 
   float lit = isSky ? 0.0 : smoothstep(0.84, 1.0, tone);
-  float t = mix(tone, 0.80, air * 0.86);
-  // 夜色：越靠近画面边缘与头顶越沉
-  t *= mix(1.0, 0.74, smoothstep(0.35, 1.0, rad)) ;
+  // 夜：中间调整体压向墨色，只给灯、店铺和积水留白；巷尾留一团被灯照亮的雨雾
+  float t = mix(tone * (0.44 + 0.62 * tone), 0.66, air * 0.80);
+  t *= mix(1.0, 0.58, smoothstep(0.30, 1.02, rad));
 
   // 淡墨：水彩边缘的沉积感
   float w = fbm2(px * 0.006 + 3.0);
@@ -161,10 +161,12 @@ vec3 sketch(vec2 uv, vec4 c, vec4 g, vec3 P, vec3 N, float dist, bool isSky, out
   vec3 paper = paperColor(px, 0.5 + 0.5 * smoothstep(0.9, 0.2, rad));
   vec3 inkC = vec3(0.014, 0.019, 0.030);
   vec3 col = paper;
-  col = mix(col, col * vec3(0.20, 0.235, 0.30), wash * 0.86 * rWash);
+  col = mix(col, col * vec3(0.075, 0.095, 0.135), smoothstep(0.08, 0.92, wash) * 0.97 * rWash);
   float graph = sat(ink * (0.62 + 0.75 * grain) * 1.05) * rHatch;
   col = mix(col, inkC, graph * 0.86);
-  col = mix(col, inkC * 0.8, sat(line * (0.72 + 0.5 * grain)) * rLine * 0.96);
+  // 亮处用墨线，暗处反过来用白粉笔勾边——黑卡纸上的明暗对照法
+  vec3 lineC = mix(inkC * 0.8, vec3(0.50, 0.56, 0.64), smoothstep(0.36, 0.17, t) * rWash);
+  col = mix(col, lineC, sat(line * (0.72 + 0.5 * grain)) * rLine * 0.96);
   // 白粉笔/白墨提亮：灯、店铺内景、雨痕高光
   chalk = lit * (1.0 - air * 0.4) * rHatch * (0.55 + 0.6 * grain);
   col = mix(col, vec3(0.93, 0.955, 0.985), sat(chalk));
@@ -180,12 +182,13 @@ void main() {
   bool isSky = g.z > 9.0e3;
   float dist = isSky ? 9.0e3 : g.z;
   // 天空没有深度：按 26m 处的球面参与波前，城市上空会跟着巷子一起被点燃
-  vec3 P = uEye + dir * (isSky ? 26.0 : dist);
+  float wd = isSky ? 26.0 : dist;
+  vec3 P = uEye + dir * wd;
   vec3 N = isSky ? -dir : octDec(g.xy);
 
   bool full = uWave.w > 400.0, none = uWave.w < 0.0;
   float m = full ? 400.0 : (none ? -400.0 : waveField(P));
-  float cover = full ? 1.0 : (none ? 0.0 : smoothstep(-0.03 - dist * uPix * 0.7, 0.03 + dist * uPix * 0.7, m));
+  float cover = full ? 1.0 : (none ? 0.0 : smoothstep(-0.03 - wd * uPix * 0.7, 0.03 + wd * uPix * 0.7, m));
 
   // ───────── 彩色世界 ─────────
   vec3 col = vec3(0.0);
@@ -304,7 +307,7 @@ void main() {
   // ───────── 波前 ─────────
   vec3 rim = vec3(0.0);
   if (!full && !none) {
-    float w = max(0.02, dist * uPix * 1.2);
+    float w = max(0.02, wd * uPix * 1.2);
     float grit = noise3(P * 14.0);
     vec3 pigA = mix(vec3(1.0, 0.05, 0.42), vec3(0.02, 0.75, 1.0), smoothstep(0.35, 0.65, noise3(P * 0.7 + 4.0)));
     pigA = mix(pigA, vec3(1.0, 0.45, 0.04), smoothstep(0.58, 0.78, noise3(P * 0.9 + 19.0)));
