@@ -335,9 +335,10 @@ void main() {
   float wr = fbm2(vec2(vUv.x * 8.0 + id * 3.1 + vDat.y, f * 2.4 + id));
   float weave = 0.90 + 0.10 * vnoise(vUv * vec2(120.0, 420.0));
   float stain = 0.55 + 0.75 * fbm2(vUv * vec2(3.0, 9.0) + vDat.y * 0.7);
-  vec3 up = vec3(1.0, 0.44, 0.15) * (1.55 * exp(-vUv.y * 2.5) + 0.13);
+  // 夜航：射灯只够得着帆脚两三幅，往上迅速沉进夜色，剩灯笼的一点余光
+  vec3 up = vec3(1.0, 0.44, 0.15) * (0.70 * exp(-vUv.y * 3.2) + 0.050);
   vec3 c = vCol * up * belly * mix(0.22, 1.0, seam) * mix(0.72, 1.0, cloth) * (0.45 + 1.05 * wr) * weave * stain;
   c += vCol * cityAmb(vP, N) * 1.6;
-  c += vCol * vec3(0.60, 0.30, 0.34) * (0.10 + 0.22 * uSky.z) * mix(0.4, 1.0, seam) * (0.6 + 0.8 * wr);
+  c += vCol * vec3(0.60, 0.30, 0.34) * (0.055 + 0.20 * uSky.z) * mix(0.4, 1.0, seam) * (0.6 + 0.8 * wr);
   emit(c, N, 0.4);
 }`;

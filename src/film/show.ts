@@ -70,8 +70,8 @@ export const BEAMS: Beam[] = (() => {
   src.forEach((o, i) => {
     for (let k = 0; k < 2; k++) {
       out.push({
-        o, yaw: (k ? 1 : -1) * (0.25 + 0.75 * hash(i, k, 5)), pitch: 0.78 + 0.42 * hash(i, k, 9), sweep: (hash(i, k, 11) - 0.5) * 0.7,
-        col: tint[(i * 2 + k * 3) % tint.length], group: 1 + ((i + k) % 2), len: 300 + 90 * hash(i, k, 13),
+        o, yaw: (k ? 1 : -1) * (0.15 + 0.80 * hash(i, k, 5)) + 0.7 * (hash(i, 7) - 0.5), pitch: 0.66 + 0.62 * hash(i, k, 9), sweep: (hash(i, k, 11) - 0.5) * 0.7,
+        col: tint[(i * 2 + k * 3) % tint.length], group: 1 + ((i + k) % 2), len: 230 + 200 * hash(i, k, 13),
       });
     }
   });

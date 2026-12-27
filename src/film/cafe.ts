@@ -1,5 +1,5 @@
 import {V3, add, clamp, cross, mix, mul, norm, smooth, sub} from '../world/math';
-import {T} from './timeline';
+import {FPS, SHUTTER, T} from './timeline';
 
 /**
  * 尾声：茶餐厅窗边。单位厘米，x 向右、y 向上、z 朝室内；桌面 y=0，玻璃在 z=GLASS。
@@ -31,11 +31,17 @@ export interface CafeCam {
   lens: number;
   /** 0 = 画面本身在发光；1 = 印在纸上、靠室内灯照亮 */
   lit: number;
+  /** 抗锯齿抖动幅度：画芯还铺满全屏时为 0，逐像素对应城市的最后一帧，不会突然糊一下 */
+  jitter: number;
 }
 
-/** 与城市里的抽离同一条临界阻尼曲线，两次后退听起来像同一口气 */
+/**
+ * 与城市里的抽离同一条临界阻尼曲线，两次后退听起来像同一口气。
+ * 起步放在 T.release 那一帧快门合上之后：这一帧的画芯逐像素等于城市的最后一帧，下一帧才开始缩。
+ */
+const START = T.release + SHUTTER / 2 / FPS;
 const settle = (t: number): number => {
-  const x = Math.max(0, t - T.release) * 5.4;
+  const x = Math.max(0, t - START) * 5.4;
   return 1 - (1 + x) * Math.exp(-x);
 };
 
@@ -58,7 +64,7 @@ export const cafeCamera = (t: number): CafeCam => {
   const up = cross(right, fwd);
   const rel = sub(o, pos);
   const focus = rel[0] * fwd[0] + rel[1] * fwd[1] + rel[2] * fwd[2];
-  return {pos, right, up, fwd, tan: TAN, focus, lens: 0.46 * smooth(0.15, 0.95, k), lit: clamp(smooth(0.04, 0.72, k))};
+  return {pos, right, up, fwd, tan: TAN, focus, lens: 0.46 * smooth(0.15, 0.95, k), lit: clamp(smooth(0.04, 0.72, k)), jitter: smooth(0, 0.012, k)};
 };
 
 /**

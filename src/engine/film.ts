@@ -143,7 +143,7 @@ export class Film {
       uVP0: {value: this.vpSub[0]}, uVP1: {value: this.vpSub[1]}, uT: {value: new THREE.Vector3()}, uT0: {value: T.drop},
       uVPa: {value: new THREE.Matrix4()}, uVPb: {value: new THREE.Matrix4()}, uTf: {value: new THREE.Vector3()},
       uPulse: {value: new THREE.Vector4()}, uIgn: {value: new THREE.Vector4(-7, 20, -60, 0)}, uSince: {value: 9}, uKow: {value: new THREE.Vector4()},
-      uWet: {value: 1}, uBoatA: {value: new THREE.Vector4()}, uBoatB: {value: new THREE.Vector4()}, uBeams: {value: 0},
+      uWet: {value: 1}, uBoat: {value: [0, 1, 2].map(() => new THREE.Vector4())}, uBoatK: {value: BOATS.slice(0, 3).map((b) => b.scale ?? 1)}, uBeams: {value: 0},
       uShellP: {value: SHELLS.map((x) => new THREE.Vector4(...x.p, x.t))}, uShellC: {value: SHELLS.map((x) => new THREE.Vector4(...x.col, x.r))}, uShellK: {value: SHELLS.map((x) => new THREE.Vector4(...x.core, x.kind + x.rise * 0.5))}, uFire: {value: 0},
       uBoxC: {value: new THREE.Vector3()}, uBox: {value: new THREE.Vector3(34, 20, 34)}, uWind: {value: new THREE.Vector3(0.9, -9.2, 0.7)}, uRainGain: {value: 1},
     };
@@ -275,6 +275,8 @@ export class Film {
     u.uKick.value = kick(t);
     u.uBeat.value = Math.max(0, (t - T.drop) / ((T.finale - T.drop) / 16));
     u.uAmb.value.set(0.020, 0.024, 0.036).multiplyScalar(t < T.drop ? 1.6 : 1);
+    // 火边扫过之后把巷子两侧的墙面抬起来一点：铁闸、水渍、墙漆要看得见，暗部仍然是暗部
+    u.uLightGain.value = window ? 1 : keyed([[T.clap1 + 0.1, 1], [T.clap1 + 0.45, 1.5], [T.clap3, 1.5], [T.street, 1.15], [T.clap7, 1]], t);
     u.uDraw.value = 0.30 + 0.75 * smooth(0, 1.0, t);
     u.uBoil.value = Math.floor(t * 9);
     u.uInk.value = t >= T.subBoom && t < T.drop + 0.3 ? 46 * (1 - Math.exp(-(t - T.subBoom) / 0.42)) : -1;
@@ -330,10 +332,10 @@ export class Film {
       u.uCometV.value.set(...comet.dir);
     }
     this.city.moveTraffic(t);
-    BOATS.slice(0, 2).forEach((b, k) => {
+    BOATS.slice(0, 3).forEach((b, k) => {
       const p = boatAt(b, t);
       const s = Math.hypot(b.vel[0], b.vel[2]) || 1;
-      (k ? u.uBoatB : u.uBoatA).value.set(p[0], p[2], b.vel[0] / s, b.vel[2] / s);
+      u.uBoat.value[k].set(p[0], p[2], b.vel[0] / s, b.vel[2] / s);
     });
     // 中环通电：重拍瞬间先点亮近处一圈楼，再加速扫向海边
     const ig = t - T.central;
@@ -556,7 +558,7 @@ export class Film {
       c.uCU.value.set(...k.up);
       c.uCF.value.set(...k.fwd);
       c.uCL.value.set(k.tan, w / h, k.focus, k.lens);
-      c.uJit.value.set(halton(i + 1, 2) - 0.5, halton(i + 1, 3) - 0.5);
+      c.uJit.value.set((halton(i + 1, 2) - 0.5) * k.jitter, (halton(i + 1, 3) - 0.5) * k.jitter);
       c.uLit.value = k.lit;
       pCafe.render(r, rtCafe);
       this.accumulate(rtCafe, n);

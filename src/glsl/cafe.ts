@@ -27,11 +27,13 @@ void main() {
 }`;
 
 /** 字形序号（与 engine/film.ts 登记顺序一致） */
-export const CAFE_GLYPHS: readonly (readonly ['char' | 'word', string, string])[] = [
-  ['char', 'retro', '茶'], ['char', 'retro', '餐'], ['char', 'retro', '廳'],
+export const CAFE_GLYPHS: readonly (readonly ['char' | 'word', string, string, number?])[] = [
+  // 玻璃上的字号贴着镜头，用三倍分辨率的单元（最后一个字"室"排在表尾）
+  ['char', 'song', '香', 3], ['char', 'song', '港', 3], ['char', 'song', '冰', 3],
   ['word', 'script', 'Hong Kong'],
   ['char', 'song', '香'], ['char', 'song', '港'], ['char', 'song', '維'], ['char', 'song', '多'], ['char', 'song', '利'], ['char', 'song', '亞'],
   ['char', 'kai', '茶'],
+  ['char', 'song', '室', 3],
 ];
 
 /**
@@ -430,6 +432,12 @@ vec4 runners(vec2 p, float t, float W, float seed, out float wipe) {
   }
   return vec4(0.0);
 }
+/** 四个字并排的有向距离（0.5 为轮廓） */
+float signage(vec2 q) {
+  const float EM = 2.06, GAP = 2.22;
+  return max(max(glyphD(0, q, vec2(-1.5 * GAP, 0.0), EM), glyphD(1, q, vec2(-0.5 * GAP, 0.0), EM)),
+             max(glyphD(2, q, vec2(0.5 * GAP, 0.0), EM), glyphD(11, q, vec2(1.5 * GAP, 0.0), EM)));
+}
 vec3 glass(vec3 P, vec3 rd) {
   vec2 p = P.xy;
   float t = uTime, wipe, w2;
@@ -459,17 +467,18 @@ vec3 glass(vec3 P, vec3 rd) {
     w += vec3(1.0, 0.62, 0.32) * 0.10 * smoothstep(0.55, 0.95, k) * sat(-d.y);
     c = mix(c, w, smoothstep(1.0, 0.90, k));
   }
-  // 内侧手绘红漆"茶餐廳"（从室内看是反的）
-  vec2 q = vec2(-(p.x - 12.45), p.y - 11.0);
-  float em = 2.95;
-  float g = max(glyphD(0, q, vec2(-3.1, 0.0), em), max(glyphD(1, q, vec2(0.0), em), glyphD(2, q, vec2(3.1, 0.0), em)));
-  float px = 0.03;
-  float fillA = smoothstep(0.5 - px, 0.5 + px, g), lineA = smoothstep(0.30 - px, 0.30 + px, g);
-  float wear = smoothstep(0.17, 0.27, fbm2(p * 1.4 + 11.0)) * (0.86 + 0.14 * vnoise(p * vec2(9.0, 1.2)));
-  vec3 Lk, E = keyLight(vec3(p, GZ + 0.05), vec3(0.0, 0.0, 1.0), Lk) + fill(vec3(p, GZ + 0.3), vec3(0.0, 0.0, 1.0));
-  vec3 back = outside(rd, 1.0);
-  c = mix(c, vec3(0.62, 0.45, 0.20) * E + back * vec3(0.10, 0.08, 0.05), lineA * wear);
-  c = mix(c, vec3(0.42, 0.012, 0.014) * E * 1.25 + back * vec3(0.22, 0.01, 0.01), fillA * wear);
+  // 玻璃内侧的金漆字号"香港冰室"：写给堂食的客人看，从室内读是正的。金字、暗红落影，六十年代招牌的写法
+  vec2 q = p - vec2(12.15, 11.20);
+  if (abs(q.x) < 5.6 && abs(q.y) < 2.2) {
+    float face = signage(q), shade = max(signage(q + vec2(-0.07, 0.07)), max(signage(q + vec2(-0.14, 0.14)), signage(q + vec2(-0.20, 0.20))));
+    float rule = smoothstep(0.045, 0.025, abs(q.y + 1.50)) * smoothstep(4.26, 4.20, abs(q.x));
+    float A = smoothstep(0.475, 0.525, face), S = smoothstep(0.475, 0.525, shade);
+    vec3 Lk, E = keyLight(vec3(p, GZ + 0.05), vec3(0.0, 0.0, 1.0), Lk) + fill(vec3(p, GZ + 0.3), vec3(0.0, 0.0, 1.0));
+    vec3 back = outside(rd, 1.0);
+    float leaf = 0.80 + 0.30 * vnoise(p * vec2(2.2, 7.0)) + 0.16 * q.y;
+    c = mix(c, vec3(0.105, 0.004, 0.005) * E + back * vec3(0.030, 0.004, 0.004), S * 0.97);
+    c = mix(c, vec3(0.80, 0.53, 0.19) * E * leaf + back * vec3(0.05, 0.04, 0.02), max(A, rule * 0.9));
+  }
   // 玻璃内表面映出室内暖灯
   float F = 0.045 + 0.95 * pow(1.0 - abs(rd.z), 5.0);
   c += room(vec3(rd.xy, -rd.z)) * F * 0.9;

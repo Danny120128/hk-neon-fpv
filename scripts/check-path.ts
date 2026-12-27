@@ -152,8 +152,9 @@ for (const {t, p} of path) {
     if (!g) return;
     const c = Math.cos(b.yaw);
     const s = Math.sin(b.yaw);
-    const q: V3 = [(p[0] - o[0]) * c - (p[2] - o[2]) * s, p[1] - o[1], (p[0] - o[0]) * s + (p[2] - o[2]) * c];
-    note(`船 ${i}`, boxDist(q, g.solid.min, g.solid.max), t, p, `船 ${b.key}#${i}`);
+    const k = b.scale ?? 1;
+    const q: V3 = [((p[0] - o[0]) * c - (p[2] - o[2]) * s) / k, (p[1] - o[1]) / k, ((p[0] - o[0]) * s + (p[2] - o[2]) * c) / k];
+    note(`船 ${i}`, boxDist(q, g.solid.min, g.solid.max) * k, t, p, `船 ${b.key}#${i}`);
   });
   const onWalk = p[2] < SHORE ? 0.25 : p[0] < 0 && (p[0] > -STREET.walk || p[0] < STREET.x0 + STREET.walk) ? STREET.curb : 0;
   note(`地面@${Math.floor(t * 2) / 2}`, p[1] - onWalk, t, p, p[2] < SHORE ? '海面' : '地面');

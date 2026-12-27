@@ -40,12 +40,12 @@ void main() {
   vec3 c = aO.xyz + d * l;
   vec3 side = normalize(cross(d, uEye - c));
   // 画出来的条带比光柱本身宽一倍，留给高斯的尾巴
-  float core = 0.9 + l * (kow ? 0.030 : 0.036);
+  float core = kow ? 2.4 + l * 0.058 : 0.9 + l * 0.036;
   float w = max(core * 2.1, distance(c, uEye) * uPix * 1.5);
   vP = c + side * position.y * w;
   float g = aC.w < 1.5 ? uPulse.x : uPulse.y;
   float gain = kow ? uKow.z * (0.30 + 0.55 * uPulse.x + 0.75 * uPulse.z) * 1.7 : (0.50 + 0.85 * g + 0.40 * uPulse.z) * uBeams;
-  vC = aC.rgb * gain * (0.75 / core + 0.55 * exp(-l / 9.0)) * exp(-l / (aO.w * 0.42));
+  vC = aC.rgb * gain * ((kow ? 1.7 : 0.75) / core + 0.55 * exp(-l / 9.0)) * exp(-l / (aO.w * 0.42));
   vS = vec2(s, position.y);
   gl_Position = uVP * vec4(vP, 1.0);
 }`;

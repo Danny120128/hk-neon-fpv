@@ -15,8 +15,8 @@ ${RIPPLE}
 uniform float uPix;
 uniform vec4 uPulse;
 uniform vec4 uIgn;
-uniform vec4 uBoatA; // 船位 xz + 航向 xz
-uniform vec4 uBoatB;
+uniform vec4 uBoat[3]; // 船位 xz + 航向 xz
+uniform float uBoatK[3]; // 船体放大倍数
 in vec3 vP;
 in vec2 vUv;
 flat in vec4 vDat;
@@ -28,8 +28,8 @@ vec2 grad(vec2 p) {
   return vec2(vnoise(p + vec2(e, 0.0)) - a, vnoise(p + vec2(0.0, e)) - a) / e;
 }
 /** 船尾 V 字航迹：返回高度起伏的梯度方向与泡沫量 */
-float wake(vec2 p, vec4 b) {
-  vec2 d = p - b.xy;
+float wake(vec2 p, vec4 b, float k) {
+  vec2 d = (p - b.xy) / k;
   float back = -dot(d, b.zw);
   float side = dot(d, vec2(-b.w, b.z));
   if (back < -14.0) return 0.0;
@@ -94,7 +94,8 @@ void main() {
     sc *= 0.38;
     am *= 0.86;
   }
-  float wk = wake(p, uBoatA) + wake(p, uBoatB);
+  float wk = 0.0;
+  for (int i = 0; i < 3; i++) wk += wake(p, uBoat[i], uBoatK[i]);
   n += grad(p * 1.4 + t) * 0.35 * wk;
   float nearF = 1.0 - smoothstep(10.0, 32.0, dist);
   if (nearF > 0.0) n += rippleN(p, t) * 0.11 * nearF;

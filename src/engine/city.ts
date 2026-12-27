@@ -80,7 +80,7 @@ export class CityScene {
     });
     this.buildGround();
     this.buildSea();
-    this.cafeCells = CAFE_GLYPHS.map(([kind, font, text]) => w.atlas[kind](font as FontKey, text));
+    this.cafeCells = CAFE_GLYPHS.map(([kind, font, text, res]) => (kind === 'char' ? w.atlas.char(font as FontKey, text, res) : w.atlas.word(font as FontKey, text)));
     // 图集在所有招牌登记完字形之后才一次性生成
     this.atlas = dataTex(w.atlas.build(), ATLAS_W, ATLAS_H, THREE.RedFormat, THREE.UnsignedByteType, true);
   }
@@ -226,8 +226,9 @@ export class CityScene {
         const c = Math.cos(b.yaw);
         const s = Math.sin(b.yaw);
         const r = 0.012 * b.bob * Math.sin(t * 1.25 + it.boat * 2);
+        const k = b.scale ?? 1;
         for (const mesh of it.meshes) {
-          mesh.matrix.set(c, r * c, s, p[0], -r, 1, 0, p[1], -s, -r * s, c, p[2], 0, 0, 0, 1);
+          mesh.matrix.set(k * c, k * r * c, k * s, p[0], -k * r, k, 0, p[1], -k * s, -k * r * s, k * c, p[2], 0, 0, 0, 1);
           mesh.matrixWorld.copy(mesh.matrix);
         }
         continue;
@@ -260,9 +261,12 @@ export class CityScene {
           v = c.visible(lo, hi);
         } else if (it.boat !== undefined) {
           const p = boatAt(BOATS[it.boat], t);
-          const R = BOATS[it.boat].key === 'w:cruise' ? 80 : 18;
+          // 任意朝向都罩得住的包围盒：水平半径取模型四角最远处
+          const S = BOATS[it.boat].scale ?? 1;
+          const R = S * Math.hypot(Math.max(-it.min[0], it.max[0]), Math.max(-it.min[2], it.max[2]));
           for (let k = 0; k < 3; k++) { lo[k] = p[k] - R; hi[k] = p[k] + R; }
-          hi[1] = 46;
+          lo[1] = -2;
+          hi[1] = S * it.max[1] + 1;
           v = c.visible(lo, hi);
         } else v = c.visible(it.min, it.max);
       }

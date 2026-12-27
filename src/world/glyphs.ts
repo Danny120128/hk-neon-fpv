@@ -137,44 +137,50 @@ const ICONS: Record<string, number[][]> = {
 };
 
 // ───────── 图集打包 ─────────
-interface Pending { shape: Shape; px: number; py: number; pw: number; ph: number; bx: number; by: number }
+interface Pending { shape: Shape; px: number; py: number; pw: number; ph: number; bx: number; by: number; ppe: number }
 
 export class GlyphAtlas {
   private cells = new Map<string, Cell>();
   private pending: Pending[] = [];
   private sx = 0;
   private sy = 0;
+  /** 当前行的行高（像素） */
+  private row = CELL;
 
-  private alloc(key: string, shape: Shape, wEm: number): Cell {
-    const pw = Math.min(ATLAS_W, Math.ceil((wEm + 2 * PAD) * PX));
-    if (this.sx + pw > ATLAS_W) {
+  /** res：分辨率倍数。贴脸特写的字用高倍单元，笔画转角才不会被 SDF 磨圆 */
+  private alloc(key: string, shape: Shape, wEm: number, res = 1): Cell {
+    const ppe = PX * res;
+    const ph = CELL * res;
+    const pw = Math.min(ATLAS_W, Math.ceil((wEm + 2 * PAD) * ppe));
+    if (this.sx + pw > ATLAS_W || (ph !== this.row && this.sx > 0)) {
       this.sx = 0;
-      this.sy += CELL;
+      this.sy += this.row;
     }
-    if (this.sy + CELL > ATLAS_H) throw new Error('字形图集已满');
+    this.row = ph;
+    if (this.sy + ph > ATLAS_H) throw new Error('字形图集已满');
     const cell: Cell = {
       u0: this.sx / ATLAS_W,
       u1: (this.sx + pw) / ATLAS_W,
       v0: this.sy / ATLAS_H,
-      v1: (this.sy + CELL) / ATLAS_H,
-      w: pw / PX,
-      h: CELL / PX,
+      v1: (this.sy + ph) / ATLAS_H,
+      w: pw / ppe,
+      h: ph / ppe,
     };
-    this.pending.push({shape, px: this.sx, py: this.sy, pw, ph: CELL, bx: (wEm - pw / PX) / 2, by: -PAD});
+    this.pending.push({shape, px: this.sx, py: this.sy, pw, ph, bx: (wEm - pw / ppe) / 2, by: -PAD, ppe});
     this.sx += pw;
     this.cells.set(key, cell);
     return cell;
   }
 
   /** 单字（CJK 全角框居中） */
-  char(font: FontKey, ch: string): Cell {
-    const key = `${font}:${ch}`;
+  char(font: FontKey, ch: string, res = 1): Cell {
+    const key = res === 1 ? `${font}:${ch}` : `${font}:${ch}@${res}`;
     const hit = this.cells.get(key);
     if (hit) return hit;
-    const g = glyphs[key];
-    if (!g) throw new Error(`字形缺失 ${key}：请把它加进 scripts/build-glyphs.mjs 后重跑`);
+    const g = glyphs[`${font}:${ch}`];
+    if (!g) throw new Error(`字形缺失 ${font}:${ch}：请把它加进 scripts/build-glyphs.mjs 后重跑`);
     const shape = {fills: decode(g, (1 - g.w / 1000) / 2, -BASE, 1), strokes: [], half: 0};
-    return this.alloc(key, shape, 1);
+    return this.alloc(key, shape, 1, res);
   }
 
   /** 整词（拉丁文/数字，按字宽排好后作为一个单元） */
@@ -208,6 +214,11 @@ export class GlyphAtlas {
     return this.alloc(key, {fills: [], strokes: st, half}, 1);
   }
 
+  /** 已用高度，供容量检查 */
+  get used(): number {
+    return this.sy + this.row;
+  }
+
   /** 计算全部已分配单元的 SDF */
   build(): Uint8Array {
     const out = new Uint8Array(ATLAS_W * ATLAS_H);
@@ -217,12 +228,12 @@ export class GlyphAtlas {
 }
 
 const rasterize = (p: Pending, out: Uint8Array): void => {
-  const {pw, ph, bx, by, shape} = p;
-  const R = RANGE + 1.5 / PX;
+  const {pw, ph, bx, by, shape, ppe} = p;
+  const R = RANGE + 1.5 / ppe;
   const dist = new Float32Array(pw * ph).fill(1e3);
   const wind = new Int16Array(pw * ph);
-  const toPx = (x: number): number => (x - bx) * PX - 0.5;
-  const toPy = (y: number): number => (y - by) * PX - 0.5;
+  const toPx = (x: number): number => (x - bx) * ppe - 0.5;
+  const toPy = (y: number): number => (y - by) * ppe - 0.5;
 
   const segment = (ax: number, ay: number, bX: number, bY: number): void => {
     const dx = bX - ax;
@@ -233,9 +244,9 @@ const rasterize = (p: Pending, out: Uint8Array): void => {
     const j0 = Math.max(0, Math.floor(toPy(Math.min(ay, bY) - R)));
     const j1 = Math.min(ph - 1, Math.ceil(toPy(Math.max(ay, bY) + R)));
     for (let j = j0; j <= j1; j++) {
-      const y = by + (j + 0.5) / PX;
+      const y = by + (j + 0.5) / ppe;
       for (let i = i0; i <= i1; i++) {
-        const x = bx + (i + 0.5) / PX;
+        const x = bx + (i + 0.5) / ppe;
         let t = ((x - ax) * dx + (y - ay) * dy) / L2;
         t = t < 0 ? 0 : t > 1 ? 1 : t;
         const ex = x - ax - t * dx;
@@ -300,7 +311,7 @@ const rasterize = (p: Pending, out: Uint8Array): void => {
       const lo = Math.min(ay, bY);
       const hi = Math.max(ay, bY);
       for (let r = Math.max(0, Math.ceil(toPy(lo))); r < ph; r++) {
-        const y = by + (r + 0.5) / PX;
+        const y = by + (r + 0.5) / ppe;
         if (y < lo) continue;
         if (y >= hi) break;
         const x = ax + ((y - ay) / (bY - ay)) * (bX - ax);

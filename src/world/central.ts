@@ -404,7 +404,7 @@ export const starFerry = (w: World, key: string): void => {
   }
 };
 
-/** 红帆船：三面撑条式中式硬帆，船身暖灯。局部坐标船头朝 -X */
+/** 红帆船（张保仔号一类的三桅硬帆船）：帆只由帆脚的几盏射灯打亮，桅索与船舷挂灯笼。局部坐标船头朝 -X */
 export const junk = (w: World, key: string): void => {
   w.chunk(key);
   const L = 26;
@@ -428,7 +428,7 @@ export const junk = (w: World, key: string): void => {
     w.g.quad(a, b, [b[0], 6.3, z], [a[0], 6.3, z], {id: MAT.BUSWIN, c: hex(0xffb866), seed: 61 + s, p0: 1.5, p1: 0}, [0, 0, 5.6, 1.1], [0, 0, s]);
     const pts: V3[] = [];
     for (let i = 0; i <= N; i++) pts.push([secs[i][3][0], secs[i][3][1] + 0.35, s * Math.abs(secs[i][3][2]) * 1.02]);
-    w.g.tube(pts, 0.07, 4, edge([1, 0.5, 0.16], 7, 0));
+    w.g.tube(pts, 0.05, 4, edge([1, 0.46, 0.14], 2.6, 0));
   }
   // 帆：每片由撑竿分成若干幅，幅面微鼓；下方射灯让帆底更亮（着色器按 uv 处理）
   const sail = (mx: number, yb: number, h: number, wb: number, wt: number, rake: number): void => {
@@ -466,6 +466,28 @@ export const junk = (w: World, key: string): void => {
   sail(-8.2, 4.4, 11.5, 6.2, 3.2, -1.6);
   sail(-0.6, 4.6, 18.5, 9.4, 4.6, 0.4);
   sail(8.6, 8.6, 9.5, 5.4, 2.8, 1.5);
+  // 灯笼：上下收口的鼓形，红纸罩里透出烛色；一串从船头经主桅拉到船尾，一串沿船舷
+  const lantern = ([x, y, z]: V3, r: number, c: V3, p0: number): void => {
+    const m: Mat = {id: MAT.LAMP, c, p0, p1: 1};
+    w.g.cyl([x, y - r * 0.9, z], [x, y - r * 0.35, z], r * 0.5, 8, m, true, r);
+    w.g.cyl([x, y - r * 0.35, z], [x, y + r * 0.35, z], r, 8, m);
+    w.g.cyl([x, y + r * 0.35, z], [x, y + r * 0.9, z], r, 8, m, true, r * 0.5);
+  };
+  const paper: V3 = [1, 0.17, 0.05];
+  const candle: V3 = [1, 0.56, 0.22];
+  const top: V3 = [-0.4, 24.4, 0];
+  for (const [a, b] of [[[-12.6, 6.2, 0], top], [top, [12.4, 8.4, 0]]] as [V3, V3][]) {
+    const line2 = catenary(a, b, 1.6, 22);
+    w.g.tube(line2, 0.02, 4, {id: MAT.WIRE, c: [0.05, 0.04, 0.04]}, true);
+    line2.slice(1, -1).forEach((q, i) => { if (i % 2 === 0) lantern([q[0], q[1] - 0.34, q[2]], 0.26, i % 4 ? paper : candle, i % 4 ? 5 : 7); });
+  }
+  for (const s of [-1, 1]) {
+    for (let i = 1; i < N; i++) {
+      const [hx, hy, hz] = secs[i][3];
+      lantern([hx, hy + 1.05, s * Math.abs(hz)], 0.22, i % 2 ? candle : paper, i % 2 ? 6 : 4.5);
+    }
+  }
+  for (const s of [-1, 1]) lantern([12.7, 8.3, s * 1.5], 0.5, paper, 6);
 };
 
 export const buildCentral = (w: World): void => {
@@ -704,11 +726,13 @@ const kowloon = (w: World): void => {
 };
 
 /** 海上的船：pos 为 T.finale 时刻的位置，之后按匀速推算 */
-export interface Boat {key: string; pos: V3; vel: V3; yaw: number; bob: number; /** 只在此刻之前出现 */ until?: number}
+export interface Boat {key: string; pos: V3; vel: V3; yaw: number; bob: number; scale?: number; /** 只在此刻之前出现 */ until?: number}
+/** 前三艘带航迹（见 water.ts） */
 export const BOATS: Boat[] = [
   {key: 'w:ferry', pos: [-22.5, 0, -413], vel: [0, 0, -4.5], yaw: 0, bob: 1.0},
-  {key: 'w:ferry', pos: [96, 0, -612], vel: [-5, 0, 0], yaw: Math.PI / 2, bob: 0.7},
-  {key: 'w:junk', pos: [33, 0, -978], vel: [-1.2, 0, 0], yaw: 0.2, bob: 0.4},
+  {key: 'w:ferry', pos: [-128, 0, -604], vel: [5, 0, 0], yaw: -Math.PI / 2, bob: 0.7},
+  // 红帆船全片只有这一艘：冲出海堤时在右前方，机头从它身边甩过，倒飞时从画面左侧退进来，一直留到明信片里
+  {key: 'w:junk', pos: [118, 0, -426], vel: [14, 0, -4], yaw: Math.PI + 0.16, bob: 0.5, scale: 2.1},
   {key: 'w:cruise', pos: [318, 0, -505], vel: [0, 0, 1.2], yaw: 0.27, bob: 0.25},
   // 机头甩过海面时的中景：三艘夜航渡轮，回望开始后就在画外
   {key: 'w:ferry', pos: [150, 0, -474], vel: [6, 0, 0], yaw: -Math.PI / 2, bob: 0.8, until: T.clap13 + 0.45},
