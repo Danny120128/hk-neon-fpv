@@ -1,7 +1,7 @@
 [
-  {"frame": 40, "file": "01-sketch-alley.png", "title": "0:01.3 素描雨巷"},
-  {"frame": 69, "file": "02-colour-burst.png", "title": "0:02.3 重拍落地，色彩炸开"},
-  {"frame": 172, "file": "03-neon-street.png", "title": "0:05.7 双层巴士夹缝，霓虹大街"},
-  {"frame": 388, "file": "04-victoria-harbour.png", "title": "0:12.9 最后一击，维港满城点亮"},
+  {"frame": 32, "file": "01-sketch-alley.png", "title": "0:01.1 黑白雨巷，线稿与水墨"},
+  {"frame": 69, "file": "02-colour-burst.png", "title": "0:02.3 重鼓落地，色彩炸开"},
+  {"frame": 147, "file": "03-neon-street.png", "title": "0:04.9 冲出巷口，霓虹大街"},
+  {"frame": 396, "file": "04-victoria-harbour.png", "title": "0:13.2 最后一击，维港满城点亮"},
   {"frame": 440, "file": "05-cha-chaan-teng.png", "title": "0:14.7 茶餐厅窗边的明信片"}
 ]

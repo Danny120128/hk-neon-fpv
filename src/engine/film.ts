@@ -276,7 +276,7 @@ export class Film {
     u.uShell.value = t < T.drop ? 0 : keyed([[T.drop, 1.7], [T.drop + 0.35, 1.0], [T.clap1 - 0.02, 0.8], [T.clap1, 1.5], [T.clap1 + 0.5, 0.8]], t);
     u.uPaper.value = keyed([[T.drop, 1], [T.drop + 0.35, 0.72], [T.clap1, 0.5], [T.clap1 + 0.4, 0.34]], t);
     const street = window ? 1 : 1 - smooth(T.clap7, T.central + 0.2, t);
-    u.uFogA.value.set(keyed([[T.drop, 0.030], [T.street, 0.021], [T.clap7, 0.017]], t) * street * (window ? 0.6 : 1), keyed([[T.clap7, 0.0006], [T.clap9, 0.00115], [T.clap11, 0.0010], [T.harbour, 0.0005], [T.clap13, 0.0006], [T.clap13 + 0.4, 0.0009], [T.finale, 0.00075]], t), 0.0065, window ? 0.10 : 0.26);
+    u.uFogA.value.set(keyed([[T.drop, 0.011], [T.drop + 0.3, 0.016], [T.clap1, 0.028], [T.street, 0.021], [T.clap7, 0.017]], t) * street * (window ? 0.6 : 1), keyed([[T.clap7, 0.0006], [T.clap9, 0.00115], [T.clap11, 0.0010], [T.harbour, 0.0005], [T.clap13, 0.0006], [T.clap13 + 0.4, 0.0009], [T.finale, 0.00075]], t), 0.0065, window ? 0.10 : 0.26);
     u.uFogCol.value.set(0.050, 0.032, 0.052).multiplyScalar(1 + 0.5 * downbeat(t, 0.4));
     const fire = fireGlow(t);
     const lowFog = 1.0 + 0.45 * downbeat(t, 0.45) + 0.25 * kick(t, 0.2) + 0.25 * fire;
@@ -386,7 +386,10 @@ export class Film {
       u.uTf.value.set(f0, f1, clock(frame / FPS));
     }
     u.uBoxC.value.set(c.pos[0] + c.fwd[0] * 11, c.pos[1] + c.fwd[1] * 8, c.pos[2] + c.fwd[2] * 11);
-    u.uRainGain.value = 11;
+    // 巷子里把雨滴都收进巷宽之内，笔触才够密（单滴亮度按密度折算）；出了巷口换大箱体
+    const narrow = t < T.street - 0.25;
+    u.uBox.value.set(narrow ? 30 : 34, narrow ? 14 : 20, narrow ? 8 : 34);
+    u.uRainGain.value = narrow ? 4.2 : 11;
     r.setRenderTarget(rig.comp);
     r.render(this.rain, this.cam);
     if (t >= T.drop && t < T.drop + 1.6) r.render(this.splash, this.cam);
@@ -444,6 +447,8 @@ export class Film {
     f.uFrame.value = frame;
     f.uExposure.value = keyed([[T.drop, 1.0], [T.clap1, 1.0], [T.street, 1.02], [T.central, 1.1], [T.harbour, 1.15]], t);
     f.uFlash.value = 0.16 * downbeat(t, 0.12) + 0.1 * kick(t, 0.09) + 0.05 * clap(t, 0.06);
+    // 炸开的头几帧靠圈内外的反差取胜，不靠过曝
+    f.uExposure.value *= keyed([[T.drop - 0.01, 1], [T.drop, 0.72], [T.drop + 0.25, 0.82], [T.clap1, 1]], t);
     f.uBloom.value = mode === 'cafe' ? 0.045 : 0.052;
     f.uLinearOut.value = mode === 'card' ? 1 : 0;
     f.uVig.value = mode === 'cafe' ? 0.42 : 0.5;

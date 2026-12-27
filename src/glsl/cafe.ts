@@ -31,7 +31,6 @@ export const CAFE_GLYPHS: readonly (readonly ['char' | 'word', string, string])[
   ['char', 'retro', '茶'], ['char', 'retro', '餐'], ['char', 'retro', '廳'],
   ['word', 'script', 'Hong Kong'],
   ['char', 'song', '香'], ['char', 'song', '港'], ['char', 'song', '維'], ['char', 'song', '多'], ['char', 'song', '利'], ['char', 'song', '亞'],
-  ['word', 'kai', '熱奶茶'], ['word', 'kai', '菠蘿油'], ['word', 'kai', '$22'], ['word', 'kai', '$19'], ['word', 'kai', '$41'],
   ['char', 'kai', '茶'],
 ];
 
@@ -51,8 +50,8 @@ uniform vec2 uJit;
 uniform vec2 uRes;
 uniform float uLit;
 uniform float uOutTan;
-uniform vec4 uGl[16];
-uniform vec2 uGw[16];
+uniform vec4 uGl[${CAFE_GLYPHS.length}];
+uniform vec2 uGw[${CAFE_GLYPHS.length}];
 in vec2 vUv;
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oS;
@@ -246,7 +245,7 @@ vec4 cardFace(vec2 q) {
   float g = textureLod(uNoise, q * 0.11, 0.0).b;
   vec3 c = vec3(0.80, 0.765, 0.69) * (0.95 + 0.07 * g);
   float y = -IMG.y - BOT * 0.50;
-  float a = glyph(3, q, vec2(-IMG.x + uGw[3].x * 0.575, y - 0.02), 1.15, 0.10);
+  float a = glyph(3, q, vec2(-IMG.x + uGw[3].x * 0.49, y + 0.05), 0.98, 0.10);
   c = mix(c, vec3(0.52, 0.018, 0.028), a);
   float x = 2.75, em = 0.56, b = 0.0;
   // 香港 · 維多利亞港
@@ -312,7 +311,7 @@ void material(float id, vec3 P, vec3 N, out vec3 alb, out float rough, out float
       vec2 u = vec2((atan(q.x, q.z) + 0.30) * 3.9, q.y - 3.55);
       float r = length(u);
       float ring = smoothstep(0.03, 0.0, abs(r - 1.42) - 0.07);
-      alb = mix(alb, vec3(0.50, 0.018, 0.02), max(ring, glyph(15, u, vec2(0.0), 2.05, 0.06)));
+      alb = mix(alb, vec3(0.50, 0.018, 0.02), max(ring, glyph(10, u, vec2(0.0), 2.05, 0.06)));
     }
     alb = mix(alb, vec3(0.36, 0.19, 0.085), 0.55 * smoothstep(0.55, 0.0, q.y - 5.95) * step(s, cupR(q.y) - 0.2) * vnoise(vec2(atan(q.x, q.z) * 4.0, q.y * 2.0)));
   } else if (id == 6.0) {
@@ -520,20 +519,6 @@ void main() {
     float rough = 0.030 + 0.085 * smoothstep(0.4, 0.75, worn);
     float ring = length(w - vec2(3.4, 9.4));
     float wet = smoothstep(0.16, 0.05, abs(ring - 3.1)) * smoothstep(0.25, 0.6, vnoise(vec2(atan(w.y - 9.4, w.x - 3.4) * 2.0, 3.0)));
-    // 压在杯碟下的手写单
-    vec2 b = rot(0.24) * (w - vec2(4.6, 11.6));
-    float bill = step(max(abs(b.x) - 2.7, abs(b.y) - 4.3), 0.0);
-    if (bill > 0.5) {
-      vec2 m = vec2(b.x, -b.y);
-      alb = vec3(0.74, 0.70, 0.60) * (0.92 + 0.1 * vnoise(b * 3.0));
-      alb = mix(alb, vec3(0.32, 0.08, 0.07), 0.55 * smoothstep(0.035, 0.01, abs(abs(m.x) - 2.35)));
-      alb = mix(alb, vec3(0.32, 0.08, 0.07), 0.40 * smoothstep(0.03, 0.01, abs(fract(m.y / 1.25 + 0.5) - 0.5) * 1.25) * step(abs(m.x), 2.35));
-      float tx = max(glyph(10, m, vec2(-0.75, 1.88), 0.92, 0.10), glyph(12, m, vec2(1.55, 1.88), 0.80, 0.10));
-      tx = max(tx, max(glyph(11, m, vec2(-0.75, 0.62), 0.92, 0.10), glyph(13, m, vec2(1.55, 0.62), 0.80, 0.10)));
-      tx = max(tx, glyph(14, m, vec2(1.40, -1.88), 1.05, 0.10));
-      alb = mix(alb, vec3(0.020, 0.045, 0.24), tx * 0.88);
-      rough = 0.5;
-    }
     vec3 N = vec3(0.0, 1.0, 0.0);
     float ao = 1.0;
     if (length(w - CUP.xz) < 11.0 || length(w - BUN.xz) < 11.0) ao = occ(P, N, 0.0);
@@ -542,7 +527,7 @@ void main() {
     vec2 sl = slope2(gl_FragCoord.xy, 13.0, rough) + (vec2(vnoise(w * 0.5), vnoise(w * 0.5 + 30.0)) - 0.5) * 0.012;
     vec3 R = reflect(rd, normalize(vec3(sl.x, 1.0, sl.y)));
     R.y = abs(R.y);
-    float F = (bill > 0.5 ? 0.02 : 0.045) + (bill > 0.5 ? 0.15 : 0.955) * pow(1.0 - max(V.y, 0.0), 5.0);
+    float F = 0.045 + 0.955 * pow(1.0 - max(V.y, 0.0), 5.0);
     F = mix(F, min(F * 2.0, 1.0), wet);
     col += min(reflected(P + vec3(0.0, 0.01, 0.0), R, 0.25), vec3(9.0)) * F;
   } else if (kind == 3) {

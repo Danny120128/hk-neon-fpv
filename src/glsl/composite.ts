@@ -380,7 +380,7 @@ void main() {
           vec3 S = uEye + dir * tt;
           float veil = pow(fbm3(S * 0.8 + vec3(0.0, -uTime * 1.5, 3.0)), 2.6);
           vec3 vc = mix(vec3(1.0, 0.08, 0.45), vec3(0.05, 0.65, 1.0), smoothstep(0.4, 0.6, noise3(S * 0.35)));
-          rim += vc * veil * 0.55 * uShell * min(3.0, R / max(s, 0.3)) * 0.4;
+          rim += vc * veil * 0.12 * uShell * min(3.0, R / max(s, 0.3));
         }
       }
     }

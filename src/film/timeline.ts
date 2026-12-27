@@ -95,6 +95,7 @@ export const fullEnergy = (t: number): number => sampleEnv(beats.env.full, t);
 
 /**
  * 每帧的子采样数：巡航 20，高速穿行与重鼓爆点平滑拉满到 40。
+ * 收尾定格也保持 40：茶餐厅的薄透镜景深同样由子帧在光圈上采样得到，静止画面最容易看出噪点。
  * scale 供草稿/预览按比例降低，最终成片为 1。
  */
 export const samplesForFrame = (frame: number, base: number, max: number): number => {
@@ -103,7 +104,7 @@ export const samplesForFrame = (frame: number, base: number, max: number): numbe
   const fast = Math.max(
     smooth(T.street - 0.25, T.street, t) * (1 - smooth(T.central + 0.1, T.central + 0.4, t)) * 0.75,
     smooth(T.kick10 - 0.35, T.kick10 - 0.05, t) * (1 - smooth(T.clap13 + 0.1, T.clap13 + 0.5, t)) * 0.8,
-    smooth(T.finale - 0.02, T.finale + 0.05, t) * (1 - smooth(T.release + 0.35, T.release + 0.65, t)),
+    smooth(T.finale - 0.02, T.finale + 0.05, t),
   );
   const burst = smooth(T.drop - 0.02, T.drop, t) * (1 - smooth(T.drop + 0.25, T.drop + 0.5, t));
   const e = clamp(Math.max(hit * 0.95, fast, burst));
