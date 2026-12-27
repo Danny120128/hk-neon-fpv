@@ -599,6 +599,17 @@ void main() {
   if (vDat.w > 0.5) dir = 0.55 + 0.75 * nv + 0.25 * sin(vUv.x * 90.0) * 0.2;
   vec3 c = vCol * p0 * dir;
   c = mix(c, vec3(lum(c)), smoothstep(6.0, 26.0, p0 * dir) * 0.45);
+  if (vDat.w < 0.5 && p0 > 7.0 && p0 < 10.0) {
+    // 尾灯：黑色灯座里的圆灯杯，芯部烧成橙白。竖向灯组三段：刹车、转向、示宽
+    bool stack = p0 < 8.5;
+    float cell = stack ? floor(clamp(vUv.y, 0.0, 0.999) * 3.0) : 0.0;
+    vec2 q = stack ? vec2(vUv.x - 0.5, (fract(vUv.y * 3.0) - 0.5) * 0.95) : (vUv - 0.5) * vec2(1.0, 0.8);
+    float r = length(q) * 2.0;
+    float cup = smoothstep(1.0, 0.84, r), core = exp(-r * r * 3.2);
+    bool amber = cell == 1.0;
+    c = (amber ? vec3(0.42, 0.13, 0.01) : vCol) * p0 * (0.28 + 1.6 * core) * cup;
+    c += vec3(1.0, 0.40, 0.20) * core * core * (amber ? 1.5 : 11.0) * cup + vec3(0.02, 0.004, 0.004);
+  }
   emit(c, N, vDat.w > 0.5 ? 0.45 : 0.93);
 }`;
 
@@ -648,6 +659,10 @@ void main() {
     if (street) c = c * vec3(1.15, 1.0, 1.0) + vCol * (fluence(vP + N * 1.4) * 0.75 + 0.085);
     vec3 H = normalize(L + V);
     c += Lc * pow(max(dot(Nb, H), 0.0), 160.0) * 1.2;
+    // 车头车尾：下半截糊着轮胎溅起的泥水，越往上越亮
+    float ends = smoothstep(0.6, 0.95, abs(N.z));
+    float mud = smoothstep(0.2, 2.8, vLp.y + (vnoise(vLp.xy * vec2(5.0, 1.3)) - 0.5) * 0.9);
+    c *= mix(1.0, 0.36 + 0.80 * mud, ends);
     tone = 0.3 + 0.55 * lum(vCol) + 0.25 * smoothstep(0.4, 1.0, N.y);
   }
   emit(c, N, sat(tone * (0.5 + 0.7 * sketchLight(N))));
