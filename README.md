@@ -1,5 +1,7 @@
 # hk-neon-fpv
 
+> **现在做的是 60 秒 Blender 新片，在 [`film60/`](film60/README.md)。** 下面是已停用的 15 秒 WebGL 版，只作存档。
+
 《赛博雨夜霓虹·香港》：15 秒、16:9、30 fps 的穿越机（FPV）短片，Remotion + Three.js + 自写 GLSL。
 城市、招牌、雨、水面、焰火、茶餐厅全部由代码生成，没有图片贴图，没有外部 3D 模型。
 
