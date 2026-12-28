@@ -329,7 +329,7 @@ def roof_signs(count=20):
 
 def craft():
     """海面上的船：两艘天星小轮、一艘红帆船，船灯映在水里；烟花趸船。"""
-    for x, y, rz in ((-372, -1000, 74), (-250, -860, -100)):
+    for x, y, rz in ((-372, -1000, 74), (-108, -874, -100)):
         obs = stand('star_ferry', (x, y, SEA - 0.9), rz); root = link(bpy.data.objects.new('小轮', None)); a = math.radians(rz); d = Vector((-math.sin(a), math.cos(a), 0)); side = Vector((d.y, -d.x, 0)); at = lambda u, v, z: Vector((x, y, SEA - 0.9 + z)) + d * u + side * v
         for z, w, k in ((3.6, 25, 1500), (5.55, 24, 1500)):  # 上下两层客舱的顶灯
             obs.append(area('舱灯', at(0, 0, z), at(0, 0, 0), (5.5, w), (1.0, 0.83, 0.58), k, 175, neon=False)); obs[-1].rotation_euler = (0, 0, a)
@@ -348,7 +348,13 @@ def craft():
                 o.data.materials[i] = sail.m
     for dx, dy, z in ((13, -15, 3.0), (-13, -15, 3.0)):
         area('帆灯', (x + dx, y + dy, SEA + z), (x, y, SEA + 13), (2.0, 2.0), (1.0, 0.62, 0.34), 5200, 120, neon=False)
-    link(bpy.data.objects.new('趸船', mesh('趸船', *beams([((a - 22, -722, SEA + 0.6), (a + 22, -722, SEA + 0.6), 3.2) for a in (-690, -450, -210)]), [solid('趸船', (0.05, 0.04, 0.035), 0.6)], False)))
+    # 趸船：两头翘起的平底船，甲板上三排发射筒架，舷边一圈小灯
+    side = [(-25, 2.3), (25, 2.3), (25, 1.3), (19, -1.2), (-19, -1.2), (-25, 1.3)]; quad = [(0, 1, 2, 5), (5, 2, 3, 4)]; V, F = [], []
+    for x, y in BARGES:
+        n = len(V); V += [(x + a, y + s * 6.5, SEA + z) for s in (-1, 1) for a, z in side]; F += [tuple(n + i for i in q) for q in quad] + [tuple(n + 6 + i for i in q[::-1]) for q in quad] + [(n + i, n + 6 + i, n + 6 + (i + 1) % 6, n + (i + 1) % 6) for i in range(6)]
+    link(bpy.data.objects.new('趸船', mesh('趸船', V, F, [solid('趸船', (0.10, 0.085, 0.075), 0.5)], False)))
+    link(bpy.data.objects.new('发射架', mesh('发射架', *beams([((x - 20 + 5.1 * i, y + 3.9 * j, SEA + 3.0), (x - 16.6 + 5.1 * i, y + 3.9 * j, SEA + 3.0), 0.72) for x, y in BARGES for i in range(8) for j in (-1, 0, 1)]), [solid('发射架', (0.17, 0.15, 0.13), 0.55, 0.3)], False)))
+    P = [(x + a, y + s * 6.4, SEA + 3.1) for x, y in BARGES for a in range(-24, 25, 8) for s in (-1, 1)]; dots('趸船灯', P, np.full(len(P), 0.2), 0.14, 26)
 
 
 def clouds(lo=(-900, -260, 150), hi=(700, 760, 480)):

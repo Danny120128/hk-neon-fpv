@@ -3,24 +3,26 @@
 60 秒，24 fps，1440 帧。Blender 5.3.1 + Cycles，画面从近黑到突然通电，再到街道、中环、维港烟花。
 与仓库里原来的 15 秒 WebGL 片无关，代码和素材都在 `film60/` 里。
 
-阶段一试渲，同一机位断电与通电（只验证画面方向，不是正片场景）：
+## 五张关键帧（阶段二，等审核）
 
-![断电](previews/stage1_off.png)
-![通电](previews/stage1_on.png)
+1280×720，Cycles CPU 32 采样 + 降噪，全部来自同一个工程、同一条镜头路径。
 
-免登录下载的模型放进夜景，看撑不撑得住（同样不是正片场景）：
+| 幕 | 帧 | 画面 |
+| --- | --- | --- |
+| 一 极暗铺垫 | 120 | ![第 120 帧](previews/still_01_dark.png) |
+| 二 轰然通电 | 196 | ![第 196 帧](previews/still_02_poweron.png) |
+| 三 贴街穿梭 | 480 | ![第 480 帧](previews/still_03_street.png) |
+| 四 中环攀升 | 900 | ![第 900 帧](previews/still_04_climb.png) |
+| 五 维港烟花 | 1280 | ![第 1280 帧](previews/still_05_harbour.png) |
 
-![九龙街头：双层巴士、的士、货车、旧住宅楼](previews/stage1_street.png)
-![中环仰望：中银、汇丰、渣打](previews/stage1_central.png)
-
-全部 64 个模型的导入验收图：[stage1_assets.jpg](previews/stage1_assets.jpg)。
+阶段一的试渲和 64 个模型的导入验收图也在 `previews/`，文件名以 `stage1_` 开头。
 
 ## 进度
 
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
-| 一 | 装环境、试渲、定资产方案 | 已完成，等确认 |
-| 二 | 5 幕场景、通电动画、变速机位，出 5 张关键帧 | 未开始 |
+| 一 | 装环境、试渲、定资产方案 | 已完成 |
+| 二 | 5 幕场景、通电动画、变速机位，出 5 张关键帧 | 已完成，等审核 |
 | 三 | 按反馈逐张改到定版 | 未开始 |
 | 四 | 打包贴图、AutoDL 一键渲染脚本、音效踩点表 | 未开始 |
 
@@ -28,7 +30,7 @@
 
 ## 分工
 
-- **构建机（4 核 CPU，无显卡）**：写脚本、搭场景、出 720p 32 采样预览、导出打包好贴图的 `.blend`。上面这种场景（229 万三角面）实测每帧约 2 分钟，内存峰值 4 GB。
+- **构建机（4 核 CPU，无显卡）**：写脚本、搭场景、出 720p 32 采样预览、导出打包好贴图的 `.blend`。关键帧每张 2 到 10 分钟（两张并行、各用 2 线程），每个进程约占 5 GB 内存。
 - **AutoDL（RTX PRO 6000）**：用同一版本的 Blender，切到 Cycles GPU（OptiX）出 4K 全片。
 
 ## 用法
@@ -37,10 +39,27 @@
 bash film60/env/install.sh          # 官方压缩包，装完自检；AutoDL 用这个
 bash film60/env/install.sh bpy      # 构建机：pip 版 bpy，同一次构建
 python3 film60/assets/fetch.py      # 下载素材（约 1.1 GB），校验 sha256
-/opt/film60/venv/bin/python film60/assets/prep.py   # 把原作弯成弧形的中环几栋楼扳直，约 10 秒
+/opt/film60/venv/bin/python film60/assets/prep.py   # 中环几栋楼扳直、城市图拆成楼和路，约 25 秒
 ```
 
 国金一、二期和环球贸易广场的几何取自政府三维地图，已经入库（`assets/gov/`），不用再下载；来源和补图幅的做法见 [assets/MANUAL.md](assets/MANUAL.md)。
+
+搭场景、出图、检查（构建机）：
+
+```bash
+/opt/film60/venv/bin/python film60/scene/build.py --pack       # 约一分钟，生成 film60/out/film60.blend，贴图和字体都打包在里面
+/opt/film60/venv/bin/python film60/render/stills.py            # 五张关键帧，写进 film60/previews/
+/opt/film60/venv/bin/python film60/scene/clearance.py          # 穿模检查：逐帧量镜头到最近物体的距离
+```
+
+`stills.py` 也能抽查别的帧，例如 `--frames 1:1440:60 --res 480x270 --samples 6`；一次最多 120 帧，不会误渲整片。
+没有 pip 版 bpy 的机器（例如 AutoDL）用官方 Blender 跑同样的脚本，两种都试过，搭出来的场景一致：
+
+```bash
+B=/root/autodl-tmp/film60/blender-5.3.1-linux-x64/blender   # AutoDL 的安装位置；其他机器是 /opt/film60/…
+$B -b --factory-startup --python film60/assets/prep.py
+$B -b --factory-startup --python film60/scene/build.py -- --pack
+```
 
 AutoDL 上先跑一次显卡自检，确认 OptiX 能用，再传大文件：
 
@@ -66,13 +85,13 @@ film60/
               gov.py 从政府图幅取建筑几何 · gov/ 取好的几何 · glyphs.py 从字体提取灯管走线 · glyphs.json 取好的走线
               manual/ 手动下载的文件放这里 · cache/ 自动下载的（不入库）
   previews/   给人看的图
-  scene/      （阶段二）timeline 分幕与帧号 · camera 变速机位 · materials 湿地面与墙面 · neon 招牌与通电
-              alley 窄巷 · street 街道与巴士 · central 中环 · harbour 维港 · fireworks 烟花 · weather 雨与雾
-              look 灯光、AgX、辉光、曝光峰值 · build 组装并导出 .blend
-  render/     （阶段二）stills.py 出 5 张关键帧 ·（阶段四）render_autodl.sh 出 4K 全片 · sfx.csv 音效踩点表
+  scene/      build 组装并导出 .blend · timeline 分幕与帧号 · camera 变速机位 · look 曝光峰值、辉光、雾、淡出 · clearance 穿模检查
+              alley 窄巷与通电 · street 旧街与车流 · cars 车辆 · facade 旧楼立面 · rooms 亮灯的窗 · neon、signs 招牌
+              city 中环、维港、低云 · fireworks 烟花与电火花 · weather 雨 · world 世界坐标与地标位置 · kit 共用零件
+  render/     stills.py 出 5 张关键帧 ·（阶段四）render_autodl.sh 出 4K 全片 · sfx.csv 音效踩点表
 ```
 
-`.blend` 由 `scene/build.py` 从脚本和素材生成，不手工改。它会超过 GitHub 每个文件 100 MB 的上限，交付时放 Releases，或者在 AutoDL 上用脚本重新生成。
+`.blend` 由 `scene/build.py` 从脚本和素材生成，不手工改。打包后 435 MB，超过 GitHub 每个文件 100 MB 的上限，所以不入库：交付时放 Releases，或者在 AutoDL 上用脚本重新生成。
 
 ## 版本锁
 

@@ -6,13 +6,13 @@ import numpy as np
 from kit import *
 from neon import mesh
 from timeline import FPS
+from world import BARGES
 
 G = 4.6  # 燃烧中的星很轻，等效重力比 9.8 小
 GOLD, SILVER, RED, GREEN, BLUE, VIOLET, AMBER, PINK, AQUA = (1.0, 0.50, 0.12), (0.92, 0.95, 1.0), (1.0, 0.07, 0.05), (0.10, 1.0, 0.22), (0.10, 0.26, 1.0), (0.60, 0.14, 1.0), (1.0, 0.32, 0.04), (1.0, 0.14, 0.42), (0.10, 0.85, 1.0)
 KIND = {  # 星数, 初速, 阻力, 寿命(秒), 拖尾(秒), 管径(米), 亮度, 碎闪(拖尾有多像火星)
     'peony': (190, 150, 1.75, 2.3, 0.26, 0.42, 17, 0.0), 'mum': (230, 185, 1.75, 2.9, 0.62, 0.36, 15, 0.6), 'willow': (170, 112, 1.05, 5.4, 1.55, 0.34, 13, 0.75), 'palm': (34, 150, 1.45, 3.0, 1.05, 0.80, 17, 0.7), 'ring': (72, 128, 1.5, 2.1, 0.11, 0.50, 18, 0.0), 'small': (90, 88, 1.9, 1.6, 0.22, 0.34, 17, 0.0), 'fan': (13, 138, 1.05, 2.5, 1.15, 0.42, 11, 0.85)}
 SAMPLES, SIDES = 10, 3
-BARGE = (-690, -450, -210)  # 趸船的 x
 
 
 def plan():
@@ -27,11 +27,11 @@ def plan():
     f, i = 1226.0, 0
     while f < 1328:
         still = 1271 <= f < 1280; k = 'peony' if still else ('mum', 'peony', 'peony', 'ring', 'mum', 'palm', 'peony')[i % 7]; x = (-760, -330, -560, -110, -660, -440, -220)[i % 7]; z = (300, 212, 262, 186, 232, 322, 276)[(i * 3) % 7]; a, b = tone[(i * 4) % 9]; add(1270.0 if still else f, k, x, -640 + 60 * math.sin(i * 1.7), z, a, b, r.uniform(0.95, 1.3)); f += np.interp(f, [1226, 1262, 1300], [6.2, 4.6, 3.6]); i += 1
-    for i, f in enumerate(range(1230, 1334, 9)):  # 低空小弹，左右铺开，相邻两枚不叠在一起
-        add(f, 'small', -860 + 800 * (i * 0.618 % 1), -690, r.uniform(95, 150), *tone[r.integers(9)], r.uniform(0.9, 1.2))
+    for i, f in enumerate(range(1230, 1334, 9)):  # 低空小弹，三艘船轮流打，相邻两枚不叠在一起
+        add(f, 'small', BARGES[i * 2 % 3][0] + 150 * (i * 0.618 % 1 - 0.5), -730, r.uniform(95, 150), *tone[r.integers(9)], r.uniform(0.9, 1.2))
     for n, f in enumerate(range(1230, 1336, 15)):  # 三艘趸船齐发扇形彗星，逐发扫开
-        for i, x in enumerate(BARGE):
-            S_.append((f + 2 * i, 'fan', x, -720.0, 2.0, *((GOLD, AMBER), (SILVER, AQUA), (GOLD, RED), (AQUA, BLUE))[n % 4], 1.0 if n % 2 else -1.0))
+        for i, (x, y) in enumerate(BARGES):
+            S_.append((f + 2 * i, 'fan', x, y, 2.0, *((GOLD, AMBER), (SILVER, AQUA), (GOLD, RED), (AQUA, BLUE))[n % 4], 1.0 if n % 2 else -1.0))
     for q in ((1332, -610, 290, 1.3), (1337, -280, 300, 1.35), (1343, -440, 350, 1.6), (1349, -780, 255, 1.25), (1353, -120, 265, 1.25), (1358, -520, 265, 1.3), (1362, -340, 322, 1.45)):  # 收尾：金柳铺满
         add(q[0], 'willow', q[1], -640, q[2], GOLD, AMBER, q[3])
     return S_
@@ -64,7 +64,7 @@ def stars(shells):
             i = np.arange(m) + 0.5; ph, th = np.arccos(1 - 2 * i / m), np.pi * (1 + 5 ** 0.5) * i; d = np.stack([np.cos(th) * np.sin(ph), np.sin(th) * np.sin(ph), np.cos(ph)], 1); d += r.normal(0, 0.05, d.shape); d *= r.uniform(0.93, 1.05, (m, 1))
         d = d * v0 * s ** 0.5; out.append((c, d, t0, drag, life * r.uniform(0.82, 1.12, m), tail, rad * s ** 0.4, gain, glit, ca, cb))
         if kind != 'fan':  # 升空尾迹：由起点、终点和飞行时间反解初速
-            T, k = 1.7, 0.9; e = (1 - math.exp(-k * T)) / k; o = np.array([x * 0.985 - 5, y - 60.0, 3.0]); q = (c - o + np.array([0, 0, G / k * (T - e)])) / e; out.append((o, q[None], t0 - T, k, np.array([T]), 0.42, 0.45, 6.0, 0.8, GOLD, AMBER))
+            T, k = 1.7, 0.9; e = (1 - math.exp(-k * T)) / k; b = min(BARGES, key=lambda b: abs(b[0] - x)); o = np.array([b[0] + (x - b[0]) * 0.12, b[1], 2.0]); q = (c - o + np.array([0, 0, G / k * (T - e)])) / e; out.append((o, q[None], t0 - T, k, np.array([T]), 0.42, 0.45, 6.0, 0.8, GOLD, AMBER))
     return tubes('烟花', out)
 
 
