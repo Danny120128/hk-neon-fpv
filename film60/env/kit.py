@@ -1,0 +1,251 @@
+"""试渲脚本共用的零件：导入素材、湿地面、湿墙、灯管、面光、体积雾、渲染与合成设置。import 时会清空当前场景。"""
+import contextlib, io, json, math
+from pathlib import Path
+import bpy
+from mathutils import Matrix, Vector
+
+ASSETS = Path(__file__).resolve().parents[1] / 'assets'
+CACHE = ASSETS / 'cache'
+SCALE = {m['id']: m.get('scale') or 1.0 for m in json.loads((ASSETS / 'manifest.json').read_text(encoding='utf-8'))['models']}  # 原模型单位不一，乘上才是米
+SWITCH, LAMPS = [], []  # 通电开关：灯管材质里的数值节点、霓虹面光（记住满功率）
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+S = bpy.context.scene
+
+
+def link(ob):
+    S.collection.objects.link(ob)
+    return ob
+
+
+# ── 导入：每个模型只读一次，之后按部件复制引用 ─────────────────────────
+LIB = {}
+
+
+def lib(mid):
+    if mid not in LIB:
+        p = min((CACHE / 'models' / mid).glob('**/*.gl*'), key=lambda f: (f.name != 'ready.glb', f))  # prep.py 处理过的优先
+        old = set(bpy.data.objects)
+        with contextlib.redirect_stdout(io.StringIO()):
+            bpy.ops.import_scene.gltf(filepath=str(p))
+        bpy.context.view_layer.update()
+        new = [x for x in bpy.data.objects if x not in old]
+        LIB[mid] = {x.name.split('.')[0] if x.name.split('.')[-1].isdigit() else x.name: (x.data, x.matrix_world.copy()) for x in new if x.type == 'MESH'}
+        LIB[mid]['*'] = [(x.data, x.matrix_world.copy()) for x in new if x.type == 'MESH']
+        for x in new:
+            bpy.data.objects.remove(x)
+    return LIB[mid]
+
+
+def put(parts, M):
+    return [link(_ob(d, M @ m)) for d, m in parts]
+
+
+def _ob(d, m):
+    x = bpy.data.objects.new(d.name, d)
+    x.matrix_world = m
+    return x
+
+
+def place(mid, loc, rz=0.0, scale=1.0, only=None, off=(0, 0, 0)):
+    L = lib(mid)
+    parts = L['*'] if only is None else [L[k] for k in only]
+    return put(parts, Matrix.Translation(loc) @ Matrix.Rotation(math.radians(rz), 4, 'Z') @ Matrix.Scale(scale, 4) @ Matrix.Translation(off))
+
+
+def stand(mid, loc, rz=0.0):
+    """按清单里的比例放一个模型，底面中心落在 loc。"""
+    p = [m @ Vector(c) for d, m in lib(mid)['*'] for c in _corners(d)]; lo, hi = ([f(q[k] for q in p) for k in range(3)] for f in (min, max))
+    return place(mid, loc, rz, SCALE[mid], off=(-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]))
+
+
+def _corners(d):
+    xs, ys, zs = zip(*[v.co for v in d.vertices])
+    return [(x, y, z) for x in (min(xs), max(xs)) for y in (min(ys), max(ys)) for z in (min(zs), max(zs))]
+
+
+# ── 材质 ─────────────────────────────────────────────────────────
+class Mat:
+    def __init__(s, name):
+        s.m = bpy.data.materials.new(name); s.m.use_nodes = True
+        s.t = s.m.node_tree; s.t.nodes.clear()
+        s.out = s.n('ShaderNodeOutputMaterial')
+
+    def n(s, kind, props=None, **ins):
+        x = s.t.nodes.new(kind)
+        for k, v in (props or {}).items():
+            setattr(x, k, v)
+        for k, v in ins.items():
+            s.set(x, k.replace('_', ' '), v)
+        return x
+
+    def set(s, x, k, v):
+        i = x.inputs[int(k)] if k.isdigit() else x.inputs[k]
+        if isinstance(v, bpy.types.NodeSocket):
+            s.t.links.new(v, i)
+        else:
+            i.default_value = v
+
+    def math(s, op, *v, clamp=False):
+        x = s.n('ShaderNodeMath', {'operation': op, 'use_clamp': clamp})
+        for i, q in enumerate(v):
+            s.set(x, str(i), q)
+        return x.outputs[0]
+
+    def ramp(s, v, lo, hi, a=0.0, b=1.0):
+        x = s.n('ShaderNodeMapRange', {'interpolation_type': 'SMOOTHSTEP'}, Value=v, From_Min=lo, From_Max=hi, To_Min=a, To_Max=b)
+        return x.outputs[0]
+
+    def img(s, path, vec, color=False, box=False):
+        im = bpy.data.images.load(str(path), check_existing=True)
+        im.colorspace_settings.name = 'sRGB' if color else 'Non-Color'
+        x = s.n('ShaderNodeTexImage', {'image': im, **({'projection': 'BOX', 'projection_blend': 0.2} if box else {})}, Vector=vec)
+        return x.outputs[0]
+
+    def mix(s, f, x, y, kind='RGBA'):
+        q = s.n('ShaderNodeMix', {'data_type': kind})
+        ia = {'RGBA': (6, 7, 2), 'FLOAT': (2, 3, 0), 'VECTOR': (4, 5, 1)}[kind]
+        s.set(q, '0', f); s.set(q, str(ia[0]), x); s.set(q, str(ia[1]), y)
+        return q.outputs[ia[2]]
+
+
+def tex(mid):
+    """Poly Haven 与 ambientCG 文件名不同，统一成同一组键。"""
+    fs = [f for f in (CACHE / 'materials' / mid / '2k').iterdir() if f.suffix in ('.jpg', '.png', '.exr')]
+    pick = lambda *ks: next((f for k in ks for f in fs if f.stem.endswith(k)), None)
+    return {'Diffuse': pick('Diffuse', '_Color'), 'Rough': pick('Rough', '_Roughness'), 'nor_gl': pick('nor_gl', '_NormalGL'), 'Displacement': pick('Displacement', '_Displacement')}
+
+
+def wet_ground(name, mid, size, puddle=0.53, pools=()):
+    """真实沥青 + 一层水：低洼处积水成镜面，其余潮湿发暗，骨料尖上有碎高光。
+    pools 是指定位置的水洼 (x, y, 半宽, 半长)，用来保证镜头前有倒影。"""
+    m, T = Mat(name), tex(mid)
+    pos = m.n('ShaderNodeNewGeometry').outputs['Position']
+    uv = m.n('ShaderNodeVectorMath', {'operation': 'SCALE'}, **{'0': pos, 'Scale': 1 / size}).outputs[0]
+    col, rough, nor, hei = m.img(T['Diffuse'], uv, True), m.img(T['Rough'], uv), m.img(T['nor_gl'], uv), m.img(T['Displacement'], uv)
+    big = m.n('ShaderNodeTexNoise', Vector=pos, Scale=0.62, Detail=4.0, Roughness=0.5).outputs[0]
+    lvl = m.math('SUBTRACT', big, m.math('MULTIPLY', m.math('SUBTRACT', hei, 0.5), 0.30))
+    for px, py, rx, ry in pools:
+        q = m.n('ShaderNodeVectorMath', {'operation': 'MULTIPLY'}, **{'0': m.n('ShaderNodeVectorMath', {'operation': 'SUBTRACT'}, **{'0': pos, '1': (px, py, 0)}).outputs[0], '1': (1 / rx, 1 / ry, 0)}).outputs[0]
+        lvl = m.math('ADD', lvl, m.ramp(m.n('ShaderNodeVectorMath', {'operation': 'LENGTH'}, **{'0': q}).outputs[1], 1.0, 0.25, 0.0, 0.20))
+    pud = m.ramp(lvl, puddle - 0.012, puddle + 0.022)
+    damp = m.ramp(lvl, puddle - 0.20, puddle, 0.55, 1.0)
+    bumpy = m.n('ShaderNodeNormalMap', Strength=m.mix(pud, 1.0, 0.0, 'FLOAT'), Color=nor).outputs[0]
+    rip = m.math('ADD', m.n('ShaderNodeTexNoise', Vector=pos, Scale=22.0, Detail=1.0).outputs[0], m.math('MULTIPLY', m.n('ShaderNodeTexNoise', Vector=pos, Scale=64.0, Detail=0.0).outputs[0], 0.4))
+    film = m.n('ShaderNodeBump', Strength=0.09, Distance=0.004, Height=rip).outputs[0]  # 雨点打出的细波
+    base = m.mix(m.math('MULTIPLY', damp, 0.66), col, (0.003, 0.0033, 0.004, 1))
+    b = m.n('ShaderNodeBsdfPrincipled', Base_Color=base, Roughness=m.mix(damp, rough, m.math('MULTIPLY', rough, 0.62), 'FLOAT'), Normal=bumpy,
+            Coat_Weight=m.mix(pud, m.math('MULTIPLY', damp, 0.60), 1.0, 'FLOAT'), Coat_Roughness=m.mix(pud, 0.11, 0.012, 'FLOAT'), Coat_IOR=1.33,
+            Coat_Normal=m.mix(pud, bumpy, film, 'VECTOR'))
+    m.set(m.out, 'Surface', b.outputs[0])
+    return m.m
+
+
+def wall_mat(name, mid, size, depth, tint=(1, 1, 1, 1), dry=0.55):
+    """真实墙面 + 真实渗漏贴图：水痕处发暗、变滑；depth 是凹凸的实际深度（米）。"""
+    m, T, L = Mat(name), tex(mid), tex('Leaking012A')
+    pos = m.n('ShaderNodeNewGeometry').outputs['Position']
+    at = lambda k, off=(0, 0, 0): m.n('ShaderNodeVectorMath', {'operation': 'ADD'}, **{'0': m.n('ShaderNodeVectorMath', {'operation': 'SCALE'}, **{'0': pos, 'Scale': k}).outputs[0], '1': off}).outputs[0]
+    uv = at(1 / size)
+    col, rough, hei = m.img(T['Diffuse'], uv, True, True), m.img(T['Rough'], uv, box=True), m.img(T['Displacement'], uv, box=True)
+    drip = m.ramp(m.math('SUBTRACT', 1.0, m.img(L['Diffuse'], at(1 / 1.7, (0.3, 0.1, 0.4)), False, True)), 0.015, 0.20)
+    z = m.n('ShaderNodeSeparateXYZ', Vector=pos).outputs[2]
+    foot = m.math('MULTIPLY', m.ramp(z, 1.3, 0.0), m.n('ShaderNodeTexNoise', Vector=pos, Scale=3.0, Detail=5.0).outputs[0])  # 墙脚溅湿
+    grime = m.n('ShaderNodeTexNoise', Vector=pos, Scale=0.7, Detail=8.0, Roughness=0.62).outputs[0]
+    wet = m.math('MAXIMUM', drip, m.ramp(foot, 0.22, 0.42))
+    c = m.n('ShaderNodeMix', {'data_type': 'RGBA', 'blend_type': 'MULTIPLY'}); m.set(c, '0', 1.0); m.set(c, '6', col); m.set(c, '7', tint)
+    dim = m.math('MULTIPLY', m.ramp(grime, 0.30, 0.72, 0.35, 1.0), m.mix(wet, dry, 0.20, 'FLOAT'))
+    base = m.n('ShaderNodeVectorMath', {'operation': 'SCALE'}, **{'0': c.outputs[2], 'Scale': dim}).outputs[0]
+    b = m.n('ShaderNodeBsdfPrincipled', Base_Color=base, Roughness=m.mix(wet, m.math('MULTIPLY', rough, 0.85), 0.20, 'FLOAT'),
+            Normal=m.n('ShaderNodeBump', Strength=1.0, Distance=depth, Height=hei).outputs[0])
+    m.set(m.out, 'Surface', b.outputs[0])
+    return m.m
+
+
+def glow(name, color, core, edge):
+    """灯管：正对镜头的管芯惨白，擦边处是饱和色；断电时是灰白玻璃。由一个 0–1 开关量控制。"""
+    m = Mat(name)
+    k = m.ramp(m.n('ShaderNodeLayerWeight', Blend=0.5).outputs['Facing'], 0.12, 0.62)
+    lp = m.n('ShaderNodeLightPath')
+    seen = m.math('SUBTRACT', 1.0, m.math('MAXIMUM', lp.outputs['Is Diffuse Ray'], lp.outputs['Is Volume Scatter Ray']))  # 照明交给同色面光，避免重复计光和噪点
+    e = m.n('ShaderNodeEmission', Color=m.mix(k, (*[0.5 + 0.5 * v for v in color], 1), (*color, 1)), Strength=m.math('MULTIPLY', m.mix(k, core, edge, 'FLOAT'), seen))
+    g = m.n('ShaderNodeBsdfPrincipled', Base_Color=(0.32, 0.33, 0.33, 1), Roughness=0.12, Transmission_Weight=0.4)
+    sw = m.n('ShaderNodeValue', {'label': '通电'}).outputs[0]; SWITCH.append(sw)
+    m.set(m.out, 'Surface', m.n('ShaderNodeMixShader', **{'0': sw, '1': g.outputs[0], '2': e.outputs[0]}).outputs[0])
+    m.m.cycles.emission_sampling = 'NONE'
+    return m.m
+
+
+def lamp_glass(name, color, strength):
+    m = Mat(name)
+    m.set(m.out, 'Surface', m.n('ShaderNodeEmission', Color=(*color, 1), Strength=strength).outputs[0])
+    m.m.cycles.emission_sampling = 'NONE'
+    return m.m
+
+
+def solid(name, c, rough, metal=0.0):
+    m = Mat(name)
+    m.set(m.out, 'Surface', m.n('ShaderNodeBsdfPrincipled', Base_Color=(*c, 1), Roughness=rough, Metallic=metal).outputs[0])
+    return m.m
+
+
+# ── 灯光、雾、夜空 ─────────────────────────────────────────────────
+def area(name, loc, look, size, color, watt, spread=180, neon=True):
+    l = bpy.data.lights.new(name, 'AREA'); l.shape = 'RECTANGLE'; l.size, l.size_y = size; l.color = color; l.energy = watt; l.spread = math.radians(spread)
+    # 中心亮、边缘渐隐：湿墙和积水会把面光照出来，硬边矩形一眼就假
+    l.use_nodes = True; t = l.node_tree; em = next(n for n in t.nodes if n.type == 'EMISSION')
+    geo, sub, ln, mp = (t.nodes.new(k) for k in ('ShaderNodeNewGeometry', 'ShaderNodeVectorMath', 'ShaderNodeVectorMath', 'ShaderNodeMapRange'))
+    sub.operation, ln.operation, mp.interpolation_type = 'SUBTRACT', 'LENGTH', 'SMOOTHERSTEP'; sub.inputs[1].default_value = (0.5, 0.5, 0)
+    for k, v in (('From Min', 0.5), ('From Max', 0.0), ('To Min', 0.0), ('To Max', 3.6)):
+        mp.inputs[k].default_value = v
+    t.links.new(geo.outputs['Parametric'], sub.inputs[0]); t.links.new(sub.outputs[0], ln.inputs[0]); t.links.new(ln.outputs['Value'], mp.inputs['Value']); t.links.new(mp.outputs[0], em.inputs['Strength'])
+    x = link(bpy.data.objects.new(name, l)); x.location = loc; x.rotation_euler = (Vector(look) - Vector(loc)).to_track_quat('-Z', 'Y').to_euler(); x.visible_camera = False
+    if neon:
+        LAMPS.append((x, watt))
+    return x
+
+
+def power(v):
+    for q in SWITCH:
+        q.default_value = v
+    for x, w0 in LAMPS:
+        x.data.energy = w0 * v; x.hide_render = v == 0
+
+
+def fog(lo, hi, density):
+    m = Mat('雨雾'); v = [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+    d = bpy.data.meshes.new('雾域'); d.from_pydata(v, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+    m.set(m.out, 'Volume', m.n('ShaderNodeVolumeScatter', Color=(0.86, 0.92, 1.0, 1), Density=density, Anisotropy=0.70).outputs[0]); d.materials.append(m.m)
+    return link(bpy.data.objects.new('雾域', d))
+
+
+def night(color=(0.0012, 0.0017, 0.0032, 1)):
+    w = bpy.data.worlds.new('夜'); S.world = w; w.use_nodes = True
+    bg = w.node_tree.nodes['Background']; bg.inputs[0].default_value = color; bg.inputs[1].default_value = 1.0
+
+
+def camera(loc, look, lens, clip=300):
+    c = link(bpy.data.objects.new('机', bpy.data.cameras.new('机'))); S.camera = c
+    c.data.lens, c.data.sensor_width = lens, 36; c.location = loc; c.rotation_euler = (Vector(look) - c.location).to_track_quat('-Z', 'Y').to_euler()
+    c.data.clip_start, c.data.clip_end = 0.02, clip
+    return c
+
+
+# ── 渲染、AgX、合成器辉光 ───────────────────────────────────────────
+def render_setup(samples, res, threads=0, crop=None):
+    c = S.cycles; S.render.engine = 'CYCLES'; c.device = 'CPU'; c.samples = samples; c.use_adaptive_sampling = True; c.adaptive_threshold = 0.02
+    c.use_denoising = True; c.denoiser = 'OPENIMAGEDENOISE'; c.denoising_input_passes = 'RGB_ALBEDO_NORMAL'; c.denoising_prefilter = 'ACCURATE'
+    c.max_bounces, c.diffuse_bounces, c.glossy_bounces, c.transmission_bounces, c.volume_bounces, c.transparent_max_bounces = 8, 3, 4, 6, 0, 16
+    c.sample_clamp_indirect = 4.0; c.caustics_reflective = c.caustics_refractive = False; c.seed = 60
+    if threads:
+        S.render.threads_mode = 'FIXED'; S.render.threads = threads
+    S.render.resolution_x, S.render.resolution_y = map(int, res.split('x')); S.render.resolution_percentage = 100
+    S.view_settings.view_transform = 'AgX'; S.view_settings.look = 'AgX - Punchy'; S.view_settings.exposure = 0.3
+    g = bpy.data.node_groups.new('合成', 'CompositorNodeTree'); S.compositing_node_group = g; g.interface.new_socket('Image', in_out='OUTPUT', socket_type='NodeSocketColor')
+    rl, gl, out = g.nodes.new('CompositorNodeRLayers'), g.nodes.new('CompositorNodeGlare'), g.nodes.new('NodeGroupOutput')
+    gl.inputs['Type'].default_value = 'Fog Glow'; gl.inputs['Quality'].default_value = 'High'; gl.inputs['Threshold'].default_value = 2.0; gl.inputs['Strength'].default_value = 0.16; gl.inputs['Size'].default_value = 0.55
+    g.links.new(rl.outputs['Image'], gl.inputs['Image']); g.links.new(gl.outputs['Image'], out.inputs[0])
+    S.render.compositor_device = 'CPU'; S.render.image_settings.file_format = 'PNG'
+    if crop:
+        x0, x1, y0, y1 = map(float, crop.split(',')); S.render.use_border = S.render.use_crop_to_border = True
+        S.render.border_min_x, S.render.border_max_x, S.render.border_min_y, S.render.border_max_y = x0, x1, y0, y1

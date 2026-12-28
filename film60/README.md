@@ -8,6 +8,13 @@
 ![断电](previews/stage1_off.png)
 ![通电](previews/stage1_on.png)
 
+免登录下载的模型放进夜景，看撑不撑得住（同样不是正片场景）：
+
+![九龙街头：双层巴士、的士、货车、旧住宅楼](previews/stage1_street.png)
+![中环仰望：中银、汇丰、渣打](previews/stage1_central.png)
+
+全部 64 个模型的导入验收图：[stage1_assets.jpg](previews/stage1_assets.jpg)。
+
 ## 进度
 
 | 阶段 | 内容 | 状态 |
@@ -29,8 +36,11 @@
 ```bash
 bash film60/env/install.sh          # 官方压缩包，装完自检；AutoDL 用这个
 bash film60/env/install.sh bpy      # 构建机：pip 版 bpy，同一次构建
-python3 film60/assets/fetch.py      # 下载素材（约 840 MB），校验 sha256
+python3 film60/assets/fetch.py      # 下载素材（约 1.1 GB），校验 sha256
+/opt/film60/venv/bin/python film60/assets/prep.py   # 把原作弯成弧形的中环几栋楼扳直，约 10 秒
 ```
+
+还缺国金、会展、环球贸易广场，来自政府三维地图，要人手动下载，步骤见 [assets/MANUAL.md](assets/MANUAL.md)。没有也能开工，只是这三栋只能放远景。
 
 AutoDL 上先跑一次显卡自检，确认 OptiX 能用，再传大文件：
 
@@ -42,14 +52,17 @@ bash film60/env/install.sh blender --gpu
 
 ```bash
 /opt/film60/venv/bin/python film60/env/look_test.py --out /tmp/look
+/opt/film60/venv/bin/python film60/env/stand_in_test.py --scene street --out /tmp/look
+/opt/film60/venv/bin/python film60/env/stand_in_test.py --scene central --out /tmp/look
 ```
 
 ## 目录
 
 ```
 film60/
-  env/        VERSION 版本锁 · install.sh 安装 · check_env.py 自检 · look_test.py 阶段一试渲
-  assets/     manifest.json 素材总清单 · fetch.py 下载 · sheet.py 导入验收 · MANUAL.md 需要手动下载的 · CREDITS.md 署名
+  env/        VERSION 版本锁 · install.sh 安装 · check_env.py 自检
+              look_test.py 窄巷试渲 · stand_in_test.py 替代模型夜景验收 · kit.py 共用零件 · cars.py 车辆处理
+  assets/     manifest.json 素材总清单 · fetch.py 下载 · prep.py 预处理 · sheet.py 导入验收 · MANUAL.md 需要手动下载的 · CREDITS.md 署名
               manual/ 手动下载的文件放这里 · cache/ 自动下载的（不入库）
   previews/   给人看的图
   scene/      （阶段二）timeline 分幕与帧号 · camera 变速机位 · materials 湿地面与墙面 · neon 招牌与通电
