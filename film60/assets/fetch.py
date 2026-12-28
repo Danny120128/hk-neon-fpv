@@ -111,17 +111,10 @@ def objaverse(a, kind, res):
 
 def sketchfab(a, kind, res):
     out = CACHE / kind / a['id']
-    dst = out / f'{a["id"]}.glb'
-    if dst.exists() and lock.get(str(dst.relative_to(CACHE))) == sha(dst):
+    glb, arc = out / f'{a["id"]}.glb', out / 'gltf.zip'
+    if any(f.exists() and lock.get(str(f.relative_to(CACHE))) == sha(f) for f in (glb, arc)):
         return 0
-    tok = os.environ.get('SKETCHFAB_TOKEN')
-    try:
-        d = api(f'https://api.sketchfab.com/v3/models/{a["uid"]}/download', {'Authorization': f'Token {tok}'} if tok else None)
-        return pull(d['glb']['url'], dst)
-    except urllib.error.HTTPError as e:
-        if e.code not in (401, 403):
-            raise
-    for p in sorted(MANUAL.glob(f'{a["id"]}.*')):
+    for p in sorted(MANUAL.glob(f'{a["id"]}.*')):  # 手动放进来的优先，连不上接口也能用
         out.mkdir(parents=True, exist_ok=True)
         if p.suffix == '.zip':
             unzip(p, out)
@@ -130,7 +123,19 @@ def sketchfab(a, kind, res):
         else:
             continue
         return p.stat().st_size
-    raise LookupError('要登录 Sketchfab')
+    tok = os.environ.get('SKETCHFAB_TOKEN')
+    try:
+        d = api(f'https://api.sketchfab.com/v3/models/{a["uid"]}/download', {'Authorization': f'Token {tok}'} if tok else None)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise LookupError('要登录 Sketchfab') from e
+        raise
+    except urllib.error.URLError as e:
+        raise LookupError(f'连不上 api.sketchfab.com：{e.reason}') from e
+    if 'glb' in d:
+        return pull(d['glb']['url'], glb)
+    n = pull(d['gltf']['url'], arc); unzip(arc, out)
+    return n
 
 
 def docs():
@@ -138,7 +143,9 @@ def docs():
     big = '、'.join(f'`{a["id"]}`（{a["mb"]:.0f} MB）' for a in m if a['mb'] > 25)
     t = ['# 需要你提供的模型', '', '由 `fetch.py --docs` 从 `manifest.json` 生成。能直接下载的 42 个模型、13 套材质、1 张 HDRI 不用管，`fetch.py` 会自动拉。', '',
          '## 一、Sketchfab（要登录）', '',
-         '**自动**：在 Sketchfab 账户设置里取 API Token，跑之前设环境变量 `SKETCHFAB_TOKEN`，`fetch.py` 会自己下完。', '',
+         '**自动**：在 Sketchfab 账户设置里取 API Token，按运行的地方二选一，`fetch.py` 会自己下完：', '',
+         '- 自己的机器：跑之前设环境变量 `SKETCHFAB_TOKEN`。',
+         '- Claude 云端会话：在环境设置的 Network secrets 里加一条，网站 `api.sketchfab.com`，请求头 `Authorization`，前缀 `Token`（不是默认的 `Bearer`），值填 API Token；不用设环境变量。', '',
          '**手动**：登录 → 打开链接 → Download 3D Model → 选 **GLB** → 按“存成”改名，放进 `film60/assets/manual/` 推上来。',
          f'GitHub 网页拖传每个文件最多 25 MB，{big}超限，要用 `git push`（每个文件最多 100 MB）。', '',
          '| 级别 | 存成 | 大小 | 用途 | 链接 | 作者 |', '| --- | --- | --- | --- | --- | --- |']

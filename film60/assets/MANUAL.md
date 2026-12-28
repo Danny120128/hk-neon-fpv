@@ -4,7 +4,10 @@
 
 ## 一、Sketchfab（要登录）
 
-**自动**：在 Sketchfab 账户设置里取 API Token，跑之前设环境变量 `SKETCHFAB_TOKEN`，`fetch.py` 会自己下完。
+**自动**：在 Sketchfab 账户设置里取 API Token，按运行的地方二选一，`fetch.py` 会自己下完：
+
+- 自己的机器：跑之前设环境变量 `SKETCHFAB_TOKEN`。
+- Claude 云端会话：在环境设置的 Network secrets 里加一条，网站 `api.sketchfab.com`，请求头 `Authorization`，前缀 `Token`（不是默认的 `Bearer`），值填 API Token；不用设环境变量。
 
 **手动**：登录 → 打开链接 → Download 3D Model → 选 **GLB** → 按“存成”改名，放进 `film60/assets/manual/` 推上来。
 GitHub 网页拖传每个文件最多 25 MB，`kmb_bus`（33 MB）、`hkcec`（99 MB）、`hk_night_street`（52 MB）、`hk_building`（34 MB）超限，要用 `git push`（每个文件最多 100 MB）。
