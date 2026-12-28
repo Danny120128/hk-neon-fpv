@@ -7,16 +7,17 @@
   python3 film60/assets/fetch.py --docs             只重写 MANUAL.md（手动下载清单）和 CREDITS.md（署名）
 
 来源：Poly Haven、ambientCG、Objaverse（Hugging Face 公开镜像）直接下载。
-Sketchfab 要登录：设了环境变量 SKETCHFAB_TOKEN（或网络层已代填凭证）就自动下载，否则到 manual/ 找你放进去的文件。
+Sketchfab 要登录，按顺序找：manual/ 里的文件 → 仓库 Release（标签 film60-assets）里的文件 → 用环境变量 SKETCHFAB_TOKEN 直接下载。
 国内机器可以设 HF_ENDPOINT=https://hf-mirror.com。
 校验：每个文件的 sha256 记在 lock.json，换机器再下载时必须一致。
 """
-import argparse, concurrent.futures as cf, hashlib, json, os, shutil, sys, threading, time, urllib.error, urllib.request, zipfile
+import argparse, concurrent.futures as cf, functools, hashlib, json, os, re, shutil, sys, threading, time, urllib.error, urllib.request, zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CACHE, MANUAL, LOCK = HERE / 'cache', HERE / 'manual', HERE / 'lock.json'
 UA = {'User-Agent': 'film60-asset-fetch'}
+RELEASE = 'https://api.github.com/repos/Danny120128/hk-neon-fpv/releases/tags/film60-assets'
 HF = os.environ.get('HF_ENDPOINT', 'https://huggingface.co').rstrip('/')
 MAN = json.loads((HERE / 'manifest.json').read_text('utf-8'))
 lock = json.loads(LOCK.read_text('utf-8')) if LOCK.exists() else {}
@@ -109,6 +110,19 @@ def objaverse(a, kind, res):
     return pull(f'{HF}/datasets/allenai/objaverse/resolve/main/glbs/{a["path"]}/{a["uid"]}.glb', CACHE / kind / a['id'] / f'{a["id"]}.glb')
 
 
+def norm(name):
+    return re.sub('[^0-9a-z]', '', name.lower())
+
+
+@functools.lru_cache(1)
+def release():
+    """仓库 Release 里手动上传的文件，按归一化的文件名索引；没有这个 Release 就是空的。"""
+    try:
+        return {norm(Path(x['name']).stem): x for x in api(RELEASE)['assets']}
+    except urllib.error.URLError:
+        return {}
+
+
 def sketchfab(a, kind, res):
     out = CACHE / kind / a['id']
     glb, arc = out / f'{a["id"]}.glb', out / 'gltf.zip'
@@ -123,6 +137,13 @@ def sketchfab(a, kind, res):
         else:
             continue
         return p.stat().st_size
+    x = release().get(norm(a['id'])) or release().get(norm(a['name']))  # Sketchfab 的原文件名就是模型名，不用改名
+    if x:
+        z = x['name'].lower().endswith('.zip')
+        n = pull(x['browser_download_url'], arc if z else glb)
+        if z:
+            unzip(arc, out)
+        return n
     tok = os.environ.get('SKETCHFAB_TOKEN')
     try:
         d = api(f'https://api.sketchfab.com/v3/models/{a["uid"]}/download', {'Authorization': f'Token {tok}'} if tok else None)
@@ -140,24 +161,23 @@ def sketchfab(a, kind, res):
 
 def docs():
     m = sorted((a for a in MAN['models'] if a['src'] == 'sketchfab'), key=lambda a: a['need'] != '必需')
-    big = '、'.join(f'`{a["id"]}`（{a["mb"]:.0f} MB）' for a in m if a['mb'] > 25)
     t = ['# 需要你提供的模型', '', '由 `fetch.py --docs` 从 `manifest.json` 生成。能直接下载的 42 个模型、13 套材质、1 张 HDRI 不用管，`fetch.py` 会自动拉。', '',
          '## 一、Sketchfab（要登录）', '',
          '**自动**：在 Sketchfab 账户设置里取 API Token，按运行的地方二选一，`fetch.py` 会自己下完：', '',
          '- 自己的机器：跑之前设环境变量 `SKETCHFAB_TOKEN`。',
          '- Claude 云端会话：在环境设置的 Network secrets 里加一条，网站 `api.sketchfab.com`，请求头 `Authorization`，前缀 `Token`（不是默认的 `Bearer`），值填 API Token；不用设环境变量。', '',
-         '**手动**：登录 → 打开链接 → Download 3D Model → 选 **GLB** → 按“存成”改名，放进 `film60/assets/manual/` 推上来。',
-         f'GitHub 网页拖传每个文件最多 25 MB，{big}超限，要用 `git push`（每个文件最多 100 MB）。', '',
+         '**手动**：登录 → 打开链接 → Download 3D Model → 选 **GLB**。下好后在仓库网页[新建一个 Release](https://github.com/Danny120128/hk-neon-fpv/releases/new)，标签填 `film60-assets`，把文件一次拖进去发布，`fetch.py` 会自动认领。文件名不用改，每个文件最多 2 GB。',
+         '仓库是公开的，Release 说明里要写明来源：`3D 模型来自 Sketchfab，CC BY 4.0，作者名单见 film60/assets/CREDITS.md`。', '',
+         '也可以按“存成”改名，放进 `film60/assets/manual/` 用 `git push` 推上来（每个文件最多 100 MB）。', '',
          '| 级别 | 存成 | 大小 | 用途 | 链接 | 作者 |', '| --- | --- | --- | --- | --- | --- |']
     for a in m:
         t.append(f'| {a["need"]} | `{a["id"]}.glb` | {a["mb"]:.0f} MB | {a["use"]} | [{a["name"]}](https://sketchfab.com/3d-models/{a["uid"]}) | {a["author"]} |')
     g = MAN['gov3d']
     t += ['', '## 二、香港政府 3D 建筑（强烈建议，第四、五幕的真实中环楼群）', '',
           f'[{g["name"]}]({g["page"]})（[数据集说明]({g["dataset"]})）：地政总署的带贴图单体建筑，覆盖全港，可免费下载、分发、商用，条件是注明来源，另有一条弥偿条款。',
-          '下载页要本人勾选“已阅读并同意使用条款”，所以没有代下。格式选 glTF，按 1:1000 图幅下载，压缩包原样放进 `film60/assets/manual/gov3d/`：', '',
+          '下载页要本人勾选“已阅读并同意使用条款”，所以没有代下。格式选 glTF，按 1:1000 图幅下载，压缩包原样拖进上面那个 Release，说明里写明来源：`建筑模型来自香港特别行政区政府地政总署，知识产权归政府所有`。要下的图幅：', '',
           '| 图幅 | 要用的建筑 |', '| --- | --- |'] + [f'| `{x["id"]}` | {x["use"]} |' for x in g['tiles']]
-    t += ['', '单个压缩包超过 100 MB 就不能直接推进仓库，改为在仓库网页的 Releases 里新建一个版本，把文件拖进去（每个文件最多 2 GB）。', '',
-          '没有这批模型也能做：地标用上面的 Sketchfab 模型，周围楼群用带窗格贴图的程序化排布，但近看的真实感会差一截。']
+    t += ['', '没有这批模型也能做：地标用上面的 Sketchfab 模型，周围楼群用带窗格贴图的程序化排布，但近看的真实感会差一截。']
     (HERE / 'MANUAL.md').write_text('\n'.join(t) + '\n', 'utf-8')
     c = ['# 素材署名', '', '由 `fetch.py --docs` 从 `manifest.json` 生成。CC BY 4.0 的模型必须署名，片尾或发布说明里要带上这份名单；改动过的（换材质、缩放、删件）也要写明“有修改”。', '', '## CC BY 4.0（Sketchfab）', '']
     c += [f'- [{a["name"]}](https://sketchfab.com/3d-models/{a["uid"]})，作者 {a["author"]}' for a in MAN['models'] if a['src'] in ('sketchfab', 'objaverse')]

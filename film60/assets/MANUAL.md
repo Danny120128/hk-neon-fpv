@@ -9,8 +9,10 @@
 - 自己的机器：跑之前设环境变量 `SKETCHFAB_TOKEN`。
 - Claude 云端会话：在环境设置的 Network secrets 里加一条，网站 `api.sketchfab.com`，请求头 `Authorization`，前缀 `Token`（不是默认的 `Bearer`），值填 API Token；不用设环境变量。
 
-**手动**：登录 → 打开链接 → Download 3D Model → 选 **GLB** → 按“存成”改名，放进 `film60/assets/manual/` 推上来。
-GitHub 网页拖传每个文件最多 25 MB，`kmb_bus`（33 MB）、`hkcec`（99 MB）、`hk_night_street`（52 MB）、`hk_building`（34 MB）超限，要用 `git push`（每个文件最多 100 MB）。
+**手动**：登录 → 打开链接 → Download 3D Model → 选 **GLB**。下好后在仓库网页[新建一个 Release](https://github.com/Danny120128/hk-neon-fpv/releases/new)，标签填 `film60-assets`，把文件一次拖进去发布，`fetch.py` 会自动认领。文件名不用改，每个文件最多 2 GB。
+仓库是公开的，Release 说明里要写明来源：`3D 模型来自 Sketchfab，CC BY 4.0，作者名单见 film60/assets/CREDITS.md`。
+
+也可以按“存成”改名，放进 `film60/assets/manual/` 用 `git push` 推上来（每个文件最多 100 MB）。
 
 | 级别 | 存成 | 大小 | 用途 | 链接 | 作者 |
 | --- | --- | --- | --- | --- | --- |
@@ -29,7 +31,7 @@ GitHub 网页拖传每个文件最多 25 MB，`kmb_bus`（33 MB）、`hkcec`（9
 ## 二、香港政府 3D 建筑（强烈建议，第四、五幕的真实中环楼群）
 
 [三维可视化地图 — 单体建筑模型](https://3d.map.gov.hk/mapviewer/app/download-api?l=en-US)（[数据集说明](https://data.gov.hk/en-data/dataset/hk-landsd-openmap-3d-visualisation-map-individualised-models)）：地政总署的带贴图单体建筑，覆盖全港，可免费下载、分发、商用，条件是注明来源，另有一条弥偿条款。
-下载页要本人勾选“已阅读并同意使用条款”，所以没有代下。格式选 glTF，按 1:1000 图幅下载，压缩包原样放进 `film60/assets/manual/gov3d/`：
+下载页要本人勾选“已阅读并同意使用条款”，所以没有代下。格式选 glTF，按 1:1000 图幅下载，压缩包原样拖进上面那个 Release，说明里写明来源：`建筑模型来自香港特别行政区政府地政总署，知识产权归政府所有`。要下的图幅：
 
 | 图幅 | 要用的建筑 |
 | --- | --- |
@@ -40,7 +42,5 @@ GitHub 网页拖传每个文件最多 25 MB，`kmb_bus`（33 MB）、`hkcec`（9
 | `11-SW-9B` | 会展中心 |
 | `11-SW-9D` | 中环广场 |
 | `11-NW-24C` | 环球贸易广场（对岸，可后补） |
-
-单个压缩包超过 100 MB 就不能直接推进仓库，改为在仓库网页的 Releases 里新建一个版本，把文件拖进去（每个文件最多 2 GB）。
 
 没有这批模型也能做：地标用上面的 Sketchfab 模型，周围楼群用带窗格贴图的程序化排布，但近看的真实感会差一截。
