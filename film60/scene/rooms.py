@@ -2,7 +2,7 @@
 from kit import *
 
 
-def interior(m, w, h, depth, office=False, seed=None):
+def interior(m, w, h, depth, office=False, seed=None, goods=False):
     """返回 (房间颜色×亮度, 每间房的三个随机数, 窗格内坐标 0–1)。w、h、depth 是一间房的宽、层高、进深（米）。"""
     g = m.n('ShaderNodeNewGeometry'); p, n = g.outputs['Position'], g.outputs['True Normal']; d = m.vec('SCALE', g.outputs['Incoming'], Scale=-1.0); t = m.vec('NORMALIZE', m.vec('CROSS_PRODUCT', (0, 0, 1), n)); M = m.math
     base = m.n('ShaderNodeAttribute', {'attribute_name': 'base'}).outputs['Fac']  # 楼的底标高，层线从这里起算；没有这个属性时为 0
@@ -26,14 +26,17 @@ def interior(m, w, h, depth, office=False, seed=None):
     shade = M('ADD', M('ADD', M('MULTIPLY', back, m.ramp(stuff, 0.1, 0.9, 0.28, 0.85)), M('MULTIPLY', ceil, 0.85)), M('ADD', M('MULTIPLY', floor, 0.20), M('MULTIPLY', M('SUBTRACT', 1.0, M('ADD', flat, back)), 0.6)))
     warm = m.mix(r[1], (1.0, 0.62, 0.30, 1), (0.78, 0.93, 1.0, 1)); warm = m.mix(m.ramp(r[1], 0.42, 0.58), (1.0, 0.70, 0.40, 1), (0.84, 0.95, 1.0, 1)) if office else warm
     glow_ = m.vec('SCALE', warm, Scale=M('ADD', M('MULTIPLY', shade, fall), M('MULTIPLY', M('MULTIPLY', lamp, ceil), 5.0)))
+    if goods:  # 铺面：后墙和侧墙是一格格货架，颜色杂
+        rack = m.n('ShaderNodeTexWhiteNoise', Vector=m.vec('ADD', m.n('ShaderNodeCombineXYZ', X=M('FLOOR', M('DIVIDE', M('ADD', hu, hn), 0.13)), Y=M('FLOOR', M('DIVIDE', hv, 0.33))).outputs[0], m.vec('SCALE', cell, Scale=3.7))).outputs['Color']
+        edge = M('GREATER_THAN', M('FRACT', M('DIVIDE', hv, 0.33)), 0.16); shelf = m.mix(M('MULTIPLY', M('SUBTRACT', 1.0, flat), M('LESS_THAN', hv, 2.3)), (1, 1, 1, 1), m.vec('SCALE', m.mix(0.55, rack, (0.62, 0.55, 0.46, 1)), Scale=M('ADD', 0.10, M('MULTIPLY', edge, 1.0)))); glow_ = m.vec('MULTIPLY', glow_, shelf)
     # 部分拉了窗帘：整片柔光，带竖褶
     fold = M('ADD', 0.75, M('MULTIPLY', M('SINE', M('MULTIPLY', u, 46.0)), 0.18)); drape = m.vec('SCALE', warm, Scale=M('MULTIPLY', fold, 0.42)); shut = M('MULTIPLY', M('LESS_THAN', r[2], 0.10 if office else 0.38), M('GREATER_THAN', fv, 0.0))
-    return m.mix(shut, glow_, drape), (r[0], r[1], r[2], storey), (M('DIVIDE', fu, w), M('DIVIDE', fv, h))
+    return glow_ if goods else m.mix(shut, glow_, drape), (r[0], r[1], r[2], storey), (M('DIVIDE', fu, w), M('DIVIDE', fv, h))
 
 
-def pane(name, k=2.2, w=3.0, h=3.0, depth=3.6):
+def pane(name, k=2.2, w=3.0, h=3.0, depth=3.6, goods=False):
     """窄巷、街道的单扇窗：一扇窗一个物体，亮不亮由物体颜色的 alpha 决定。"""
-    m = Mat(name); o = m.n('ShaderNodeObjectInfo'); c, _, _ = interior(m, w, h, depth, seed=m.math('FLOOR', m.math('MULTIPLY', o.outputs['Random'], 97.0)))
+    m = Mat(name); o = m.n('ShaderNodeObjectInfo'); c, _, _ = interior(m, w, h, depth, goods=goods, seed=m.math('FLOOR', m.math('MULTIPLY', o.outputs['Random'], 97.0)))
     drop = m.n('ShaderNodeBump', Strength=0.25, Distance=0.002, Height=m.n('ShaderNodeTexNoise', Vector=m.pos(), Scale=60.0, Detail=2.0).outputs[0]).outputs[0]
     lp = m.n('ShaderNodeLightPath'); cam = m.math('SUBTRACT', 1.0, m.math('MAXIMUM', lp.outputs['Is Diffuse Ray'], lp.outputs['Is Volume Scatter Ray']))
     m.set(m.out, 'Surface', m.n('ShaderNodeBsdfPrincipled', Base_Color=(0.008, 0.009, 0.011, 1), Roughness=0.06, IOR=1.5, Normal=drop, Emission_Color=c, Emission_Strength=m.math('MULTIPLY', m.math('MULTIPLY', o.outputs['Alpha'], cam), k)).outputs[0])

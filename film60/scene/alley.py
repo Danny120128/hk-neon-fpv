@@ -5,71 +5,12 @@
 import random
 from kit import *
 from neon import ART, GROUND, STRIKE, arc, area, beams, ground_links, mesh, rust, sign, strike, tube_mat, wires
-from rooms import pane
+from facade import walls
 from signs import *
 from timeline import ON, lit
 
 HALF, START, MOUTH, STOREYS = 2.2, -9.0, 58.0, 8
-SHUT = ['wall_door_garage_centered_01', 'wall_door_recessed_large_01', 'wall_door_centered_small_01', 'wall_door_garage_door_01']
-UPPER = ['wall_window_centered_large_01', 'wall_window_centered_medium_01', 'wall_window_centered_double_01', 'wall_window_offset_small_01', 'wall_window_centered_large_03']
 CAM_Y = 2.2  # 通电时镜头所在位置，招牌按到这里的距离依次亮
-
-
-def bays(kit):
-    """把套件切成 3 m 开间：墙板加上落在它范围里的门窗，换算到开间左下角为原点。"""
-    out = {}
-    for name in SHUT + UPPER + ['wall_standard_standard_01']:
-        d, m = kit[name]; q = [m @ v.co for v in d.vertices]; x0, x1, z0, z1, y0 = min(p.x for p in q), max(p.x for p in q), min(p.z for p in q), max(p.z for p in q), min(p.y for p in q); parts = []
-        for d2, m2 in kit['*']:
-            c = m2 @ (sum((Vector(k) for k in _corners(d2)), Vector()) / 8)
-            if x0 < c.x < x1 and z0 < c.z < z1 and abs(c.y - y0) < 0.6:
-                parts.append((d2, Matrix.Translation((-x0, -y0, -z0)) @ m2))
-        out[name] = (parts, x1 - x0)
-    return out
-
-
-def _corners(d):
-    xs, ys, zs = zip(*[v.co for v in d.vertices])
-    return [(x, y, z) for x in (min(xs), max(xs)) for y in (min(ys), max(ys)) for z in (min(zs), max(zs))]
-
-
-def walls(rnd):
-    """两侧旧楼：每栋三四个开间，墙面、进退、门窗各不相同；一部分窗户通电后亮灯。"""
-    K = bays(lib('modular_factory_facade')); done = {}; lamp = pane('亮窗·巷')
-    W = [wall_mat('旧混凝土', 'dirty_concrete', 3.0, 0.035), wall_mat('长条瓷砖', 'long_white_tiles', 1.27, 0.008, (0.80, 0.92, 0.84, 1)), wall_mat('清水墙', 'concrete_wall_008', 2.71, 0.025, (0.95, 1.0, 1.0, 1)), wall_mat('批荡', 'painted_plaster_wall', 2.4, 0.02, (0.86, 0.95, 0.90, 1))]
-
-    def paint(d, k, on):
-        if (d.name, k, on) not in done:
-            c = d.copy()
-            for i, m in enumerate(c.materials):
-                if m and ('wall' in m.name or 'brick' in m.name or 'trim' in m.name) and 'glass' not in m.name:
-                    c.materials[i] = W[k]
-                elif m and 'glass' in m.name:
-                    c.materials[i] = lamp if on else dark
-            done[d.name, k, on] = c
-        return done[d.name, k, on]
-    dark = pane('黑窗·巷', 0.0)
-    for s in (-1, 1):
-        y, seq, last, prev = START, 0, None, None
-        while y < MOUTH - 0.1:
-            k = rnd.choice([i for i in range(4) if i != last]); last = k; back = rnd.choice((0.0, 0.12, 0.28)); n = min(rnd.choice((3, 4)), round((MOUTH - y) / 3)); y0 = y
-            for b in range(max(1, n)):
-                if y > MOUTH - 0.1:
-                    break
-                g = SHUT[(seq * 3 + (s > 0) * 2) % 4]; parts, w = K[g]; seq += 1
-                for lv in range(STOREYS):
-                    for ps, dx in [(parts, 0.0)] if lv == 0 else [(K[rnd.choice(UPPER) if rnd.random() < 0.86 else 'wall_standard_standard_01'][0], 3.0 * j) for j in range(round(w / 3))]:
-                        x = s * (HALF + back); M = Matrix.Translation((x, y + dx, 3.0 * lv)) @ Matrix.Rotation(math.pi / 2, 4, 'Z') if s < 0 else Matrix.Translation((x, y + w - dx, 3.0 * lv)) @ Matrix.Rotation(-math.pi / 2, 4, 'Z'); on = lv > 0 and rnd.random() < 0.42
-                        for o in put([(paint(d, k, on), m) for d, m in ps], M):
-                            if on and any(m == lamp for m in o.data.materials):
-                                f = lit(y - CAM_Y) + rnd.uniform(0, 7); o.color = (1, 1, 1, 0); keys(o, 'color', (f - 1, f, f + 1, f + 2), (0, rnd.uniform(0.6, 1.1), 0.3, rnd.uniform(0.5, 1.2)), 3)
-                y += w
-            for q in ((prev, back),) if prev is not None and prev != back else ():  # 相邻两栋前后错开，露出的侧墙
-                a, b = sorted(q); link(bpy.data.objects.new('侧墙', mesh('侧墙', [(s * (HALF + a), y0, 0), (s * (HALF + b), y0, 0), (s * (HALF + b), y0, 24), (s * (HALF + a), y0, 24)], [(0, 1, 2, 3)], [W[k]], False)))
-            prev = back
-    # 天台女儿墙
-    for s in (-1, 1):
-        link(bpy.data.objects.new('女儿墙', mesh('女儿墙', *beams([((s * (HALF + 0.35), START, 24.4), (s * (HALF + 0.35), MOUTH, 24.4), 0.42)]), [W[0]], False)))
 
 
 def risers(rnd):
@@ -167,4 +108,4 @@ def darkness():
 
 
 def build():
-    rnd = random.Random(60); walls(rnd); risers(rnd); props(rnd); ground(); signs(); behind(); darkness()
+    rnd = random.Random(60); walls(rnd, '巷', HALF, START, MOUTH, lambda i: STOREYS, lambda y: lit(y - CAM_Y)); risers(rnd); props(rnd); ground(); signs(); behind(); darkness()

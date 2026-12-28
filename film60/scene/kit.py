@@ -50,8 +50,40 @@ def keys(idb, path, frames, values, index=0, interp='LINEAR'):
     return fc
 
 
+def hang(coll, root):
+    """把集合里还没有上级的物体都挂到 root 下，整个片场一起摆进世界。"""
+    for x in coll.objects:
+        if x.parent is None and x is not root:
+            x.parent = root
+
+
+def clone(root, M):
+    """复制一整辆车（共用网格），放到 M。"""
+    new = {root: link(root.copy())}
+    for x in root.children_recursive:
+        new[x] = link(x.copy())
+    for a, b in new.items():
+        b.animation_data_clear()  # 副本默认共用原车的动作，改一辆会带跑全部
+        if a is not root:
+            b.parent = new[a.parent]
+    new[root].matrix_world = M
+    return new[root]
+
+
+def shown(coll, first, last):
+    """集合只在 first–last 帧参与渲染。没有别的动画的物体共用一个动作。"""
+    k = ((first - 1, first, last, last + 1), (1, 0, 0, 1)) if first > 1 else ((1, last, last + 1), (0, 0, 1)); share = None
+    for x in coll.objects:
+        if x.animation_data and x.animation_data.action:
+            keys(x, 'hide_render', *k, 0, 'CONSTANT')
+        elif share is None:
+            keys(x, 'hide_render', *k, 0, 'CONSTANT'); share = x.animation_data; share.action.name = '出场·' + coll.name
+        else:
+            a = x.animation_data_create(); a.action = share.action; a.action_slot = share.action_slot
+
+
 # ── 导入：每个模型只读一次，之后按部件复制引用 ─────────────────────────
-LIB = {}
+LIB, SPAN = {}, {}
 
 
 def lib(mid):
@@ -67,6 +99,15 @@ def lib(mid):
         for x in new:
             bpy.data.objects.remove(x)
     return LIB[mid]
+
+
+def merge(*mids):
+    """栏杆、交通灯这类由几十个小件组成的模型并成一个网格，反复摆放时物体数少很多。"""
+    for mid in mids:
+        obs = [link(_ob(d.copy(), m)) for d, m in lib(mid)['*']]; bpy.context.view_layer.update()
+        with bpy.context.temp_override(active_object=obs[0], object=obs[0], selected_objects=obs, selected_editable_objects=obs):
+            bpy.ops.object.join()
+        obs[0].data.name = mid; LIB[mid]['*'] = [(obs[0].data, obs[0].matrix_world.copy())]; bpy.data.objects.remove(obs[0])
 
 
 def put(parts, M):
@@ -87,7 +128,9 @@ def place(mid, loc, rz=0.0, scale=1.0, only=None, off=(0, 0, 0)):
 
 def stand(mid, loc, rz=0.0):
     """按清单里的比例放一个模型，底面中心落在 loc。"""
-    p = [m @ Vector(c) for d, m in lib(mid)['*'] for c in _corners(d)]; lo, hi = ([f(q[k] for q in p) for k in range(3)] for f in (min, max))
+    if mid not in SPAN:
+        p = [m @ Vector(c) for d, m in lib(mid)['*'] for c in _corners(d)]; SPAN[mid] = [[f(q[k] for q in p) for k in range(3)] for f in (min, max)]
+    lo, hi = SPAN[mid]
     return place(mid, loc, rz, SCALE[mid], off=(-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]))
 
 
@@ -137,7 +180,7 @@ class Mat:
     def vec(s, op, *v, **k):
         x = s.n('ShaderNodeVectorMath', {'operation': op})
         for i, q in enumerate(v):
-            s.set(x, str(i), q)
+            s.set(x, str(i), q[:3] if isinstance(q, tuple) else q)
         for a, q in k.items():
             s.set(x, a, q)
         return x.outputs[1] if op in ('DOT_PRODUCT', 'LENGTH', 'DISTANCE') else x.outputs[0]
