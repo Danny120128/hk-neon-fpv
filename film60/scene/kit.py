@@ -10,6 +10,7 @@ CACHE = ASSETS / 'cache'
 SCALE = {m['id']: m.get('scale') or 1.0 for m in json.loads((ASSETS / 'manifest.json').read_text(encoding='utf-8'))['models']}  # 原模型单位不一，乘上才是米
 SWITCH, LAMPS = [], []  # 通电开关：灯管材质里的数值节点、霓虹面光（记住满功率）
 CLOCKS = []  # 带“时间”节点的材质，clock() 统一写关键帧
+MAINS = []  # 街上的常明灯：通电前全黑，由 mains_on() 统一写关键帧
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 S = bpy.context.scene
@@ -84,15 +85,21 @@ def shown(coll, first, last):
 
 # ── 导入：每个模型只读一次，之后按部件复制引用 ─────────────────────────
 LIB, SPAN = {}, {}
+BENCH = bpy.data.scenes.new('台')  # 空场景：读模型、并网格、量字宽都在这里做，不牵动已有的几千个物体
+
+
+@contextlib.contextmanager
+def bench():
+    with bpy.context.temp_override(scene=BENCH, view_layer=BENCH.view_layers[0], collection=BENCH.collection):
+        yield BENCH.view_layers[0]
 
 
 def lib(mid):
     if mid not in LIB:
         p = min((CACHE / 'models' / mid).glob('**/*.gl*'), key=lambda f: (f.name != 'ready.glb', f))  # prep.py 处理过的优先
         old = set(bpy.data.objects)
-        with contextlib.redirect_stdout(io.StringIO()):
-            bpy.ops.import_scene.gltf(filepath=str(p))
-        bpy.context.view_layer.update()
+        with contextlib.redirect_stdout(io.StringIO()), bench() as v:
+            bpy.ops.import_scene.gltf(filepath=str(p)); v.update()
         new = [x for x in bpy.data.objects if x not in old]
         LIB[mid] = {x.name.split('.')[0] if x.name.split('.')[-1].isdigit() else x.name: (x.data, x.matrix_world.copy()) for x in new if x.type == 'MESH'}
         LIB[mid]['*'] = [(x.data, x.matrix_world.copy()) for x in new if x.type == 'MESH']
@@ -101,13 +108,23 @@ def lib(mid):
     return LIB[mid]
 
 
+def fuse(name, parts):
+    """把若干 (网格, 矩阵) 并成一个网格，返回 (网格, 矩阵)。"""
+    obs = [_ob(d.copy(), m) for d, m in parts]
+    for x in obs:
+        BENCH.collection.objects.link(x)
+    with bench() as v:
+        v.update()
+        with bpy.context.temp_override(active_object=obs[0], object=obs[0], selected_objects=obs, selected_editable_objects=obs):
+            bpy.ops.object.join()
+    d, m = obs[0].data, obs[0].matrix_world.copy(); d.name = name; bpy.data.objects.remove(obs[0])
+    return d, m
+
+
 def merge(*mids):
     """栏杆、交通灯这类由几十个小件组成的模型并成一个网格，反复摆放时物体数少很多。"""
     for mid in mids:
-        obs = [link(_ob(d.copy(), m)) for d, m in lib(mid)['*']]; bpy.context.view_layer.update()
-        with bpy.context.temp_override(active_object=obs[0], object=obs[0], selected_objects=obs, selected_editable_objects=obs):
-            bpy.ops.object.join()
-        obs[0].data.name = mid; LIB[mid]['*'] = [(obs[0].data, obs[0].matrix_world.copy())]; bpy.data.objects.remove(obs[0])
+        LIB[mid]['*'] = [fuse(mid, lib(mid)['*'])]
 
 
 def put(parts, M):
@@ -126,12 +143,12 @@ def place(mid, loc, rz=0.0, scale=1.0, only=None, off=(0, 0, 0)):
     return put(parts, Matrix.Translation(loc) @ Matrix.Rotation(math.radians(rz), 4, 'Z') @ Matrix.Scale(scale, 4) @ Matrix.Translation(off))
 
 
-def stand(mid, loc, rz=0.0):
-    """按清单里的比例放一个模型，底面中心落在 loc。"""
+def stand(mid, loc, rz=0.0, k=1.0):
+    """按清单里的比例放一个模型（k 再乘一个倍数），底面中心落在 loc。"""
     if mid not in SPAN:
         p = [m @ Vector(c) for d, m in lib(mid)['*'] for c in _corners(d)]; SPAN[mid] = [[f(q[k] for q in p) for k in range(3)] for f in (min, max)]
     lo, hi = SPAN[mid]
-    return place(mid, loc, rz, SCALE[mid], off=(-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]))
+    return place(mid, loc, rz, SCALE[mid] * k, off=(-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]))
 
 
 def _corners(d):
@@ -283,9 +300,9 @@ def glow(name, color, core, edge):
     return m.m
 
 
-def lamp_glass(name, color, strength):
+def lamp_glass(name, color, strength, street=False):
     m = Mat(name)
-    m.set(m.out, 'Surface', m.n('ShaderNodeEmission', Color=(*color, 1), Strength=strength).outputs[0])
+    m.set(m.out, 'Surface', m.n('ShaderNodeEmission', Color=(*color, 1), Strength=mains(m, strength) if street else strength).outputs[0])
     m.m.cycles.emission_sampling = 'NONE'
     return m.m
 
@@ -317,6 +334,22 @@ def power(v):
         q.default_value = v
     for x, w0 in LAMPS:
         x.data.energy = w0 * v; x.hide_render = v == 0
+
+
+def mains(m, k=1.0):
+    """接在自发光强度上的总闸：通电前为 0。"""
+    n = m.n('ShaderNodeValue', {'label': '街电', 'name': '街电'}); MAINS.append(m.m)
+    return m.math('MULTIPLY', n.outputs[0], k)
+
+
+def mains_on(frame):
+    F, V = [0, frame, frame + 1, frame + 2, frame + 4], [0.0, 0.7, 0.15, 0.6, 1.0]
+    for m in {id(m): m for m in MAINS if isinstance(m, bpy.types.Material)}.values():
+        for n in m.node_tree.nodes:
+            if n.label == '街电':
+                keys(m.node_tree, f'nodes["{n.name}"].outputs[0].default_value', F, V, 0, 'CONSTANT')
+    for l in (l for l in MAINS if isinstance(l, bpy.types.Light)):
+        keys(l, 'energy', F, [l.energy * v for v in V], 0, 'CONSTANT')
 
 
 def clock(end=1440, fps=24):

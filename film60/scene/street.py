@@ -40,7 +40,7 @@ def ground():
 
 def boxes(rnd):
     """首层铺面：卷闸、亮着的铺头、门楣灯箱、雨篷。"""
-    glass = pane('铺面', 3.0, 3.0, 3.2, 4.6, goods=True); W = wall_mat('铺面柱', 'long_white_tiles', 1.27, 0.008, (0.62, 0.70, 0.66, 1)); awn = {}
+    glass = pane('铺面', 3.0, 3.0, 3.2, 4.6, goods=True, street=True); W = wall_mat('铺面柱', 'long_white_tiles', 1.27, 0.008, (0.62, 0.70, 0.66, 1)); awn = {}
 
     def dress(d):
         if d.name not in awn:
@@ -54,11 +54,11 @@ def boxes(rnd):
         if key not in awn:
             m = Mat(key); u = m.split(m.n('ShaderNodeTexCoord').outputs['Object']); tubes = m.math('ADD', 0.72, m.math('MULTIPLY', m.math('POWER', m.math('ABSOLUTE', m.math('SINE', m.math('MULTIPLY', u[2], 9.0))), 3.0), 0.5))
             lp = m.n('ShaderNodeLightPath'); seen = m.math('SUBTRACT', 1.0, m.math('MAXIMUM', lp.outputs['Is Diffuse Ray'], lp.outputs['Is Volume Scatter Ray']))
-            m.set(m.out, 'Surface', m.n('ShaderNodeBsdfPrincipled', Base_Color=(*bg, 1), Roughness=0.2, Emission_Color=(*bg, 1), Emission_Strength=m.math('MULTIPLY', m.math('MULTIPLY', tubes, seen), 1.9)).outputs[0]); m.m.cycles.emission_sampling = 'NONE'; awn[key] = m.m
-            awn[key + '字'] = lamp_glass(key + '字', tuple(v * 0.8 + 0.002 for v in fg), 0.9)
+            m.set(m.out, 'Surface', m.n('ShaderNodeBsdfPrincipled', Base_Color=(*bg, 1), Roughness=0.2, Emission_Color=(*bg, 1), Emission_Strength=m.math('MULTIPLY', m.math('MULTIPLY', tubes, seen), mains(m, 1.9))).outputs[0]); m.m.cycles.emission_sampling = 'NONE'; awn[key] = m.m
+            awn[key + '字'] = lamp_glass(key + '字', tuple(v * 0.8 + 0.002 for v in fg), 0.9, street=True)
         b = slab('灯箱', '黑胶件', (s * (HALF - 0.18), y + w / 2, z), (0.34, w - 0.16, 0.86), 0.02); b.data.materials[0] = awn[key]
         t = text(name, '白牌', Matrix.Translation((s * (HALF - 0.36), y + w / 2, z)) @ Matrix.Rotation(-math.pi / 2 * s, 4, 'Z') @ UP, 0.66, w * 0.86); t.data.materials[0] = awn[key + '字']
-        l = area('灯箱光', (s * (HALF - 0.42), y + w / 2, z), (s * (HALF - 3.4), y + w / 2, 0.2), (w * 0.8, 0.7), tuple(0.15 + 0.85 * v for v in bg), 46, 170, neon=False); l.visible_glossy = False
+        l = area('灯箱光', (s * (HALF - 0.42), y + w / 2, z), (s * (HALF - 3.4), y + w / 2, 0.2), (w * 0.8, 0.7), tuple(0.15 + 0.85 * v for v in bg), 46, 170, neon=False); l.visible_glossy = False; MAINS.append(l.data)
 
     SH = {k: ([(d2, m) for d2, m in ((dress(d), m) for d, m in v[0])], v[1]) for k, v in bays(lib(FACTORY[0]), ['wall_door_garage_centered_01', 'wall_door_garage_door_01']).items()}; print('卷闸开间宽', {k: round(v[1], 2) for k, v in SH.items()})
     n = 0
@@ -76,7 +76,7 @@ def boxes(rnd):
             else:
                 a, b = (y, y + w) if s < 0 else (y + w, y); g = link(bpy.data.objects.new('铺面玻璃', mesh('铺面玻璃', [(x + s * 0.12, b, 0.14), (x + s * 0.12, a, 0.14), (x + s * 0.12, a, 3.1), (x + s * 0.12, b, 3.1)], [(3, 2, 1, 0)], [glass], False))); g.color = (1, 1, 1, rnd.uniform(0.55, 1.15))
                 link(bpy.data.objects.new('窗框', mesh('窗框', *beams([((x + s * 0.08, y + q * w, 0.14), (x + s * 0.08, y + q * w, 3.1), 0.03) for q in (0.33, 0.66)] + [((x + s * 0.08, y, h), (x + s * 0.08, y + w, h), 0.035) for h in (0.20, 2.35, 3.08)]), [solid('铝框', (0.30, 0.31, 0.32), 0.3, 0.9)], False)))
-                l = area('铺头光', (x - s * 0.1, y + w / 2, 1.9), (x - s * 3.4, y + w / 2, 0.1), (2.6, 2.2), (1.0, 0.80, 0.56) if rnd.random() < 0.6 else (0.74, 0.90, 1.0), 78, 160, neon=False); l.visible_glossy = False
+                l = area('铺头光', (x - s * 0.1, y + w / 2, 1.9), (x - s * 3.4, y + w / 2, 0.1), (2.6, 2.2), (1.0, 0.80, 0.56) if rnd.random() < 0.6 else (0.74, 0.90, 1.0), 78, 160, neon=False); l.visible_glossy = False; MAINS.append(l.data)
             if n % 2 == 0 or kind > 0.45:
                 light_box(n, s, y, w, 3.62)
             y += w; n += 1
@@ -91,7 +91,14 @@ SIGNBOARD = (  # 招牌, 侧, y, 中心高, 比例, 亮度。左侧偏冷、右�
 ACROSS = (('h_jinfeng', 1, 101, 11.4), ('h_yindu', -1, 116.5, 12.0), ('h_haixian', 1, 129, 12.6), ('h_jinhang', -1, 140.5, 11.8), ('h_majiang', 1, 154, 12.8), ('h_sangna', -1, 166, 11.8), ('h_dianqi', 1, 180, 12.4), ('h_dangpu', -1, 193, 12.6))  # 横跨路面的大牌
 
 
+SMALL = (  # 贴着二楼的小招牌，补密度
+    ('bingshi', 1, 66, 6.0, 0.62, 0.8), ('dieda', -1, 78.5, 5.9, 0.72, 0.8), ('yaofang', 1, 86, 6.1, 0.72, 0.8), ('zhoumian', -1, 91.5, 5.7, 0.68, 0.8), ('tangshui', 1, 99, 6.2, 0.74, 0.8), ('lifa', -1, 102, 5.8, 0.70, 0.8), ('dapaidang', 1, 108.5, 5.9, 0.72, 0.8),
+    ('zhongbiao', -1, 114, 6.1, 0.72, 0.8), ('bingshi', 1, 119, 6.0, 0.70, 0.8), ('kala', -1, 127, 6.2, 0.70, 0.8), ('hotel', 1, 132, 6.1, 0.72, 0.8), ('zhoumian', -1, 139, 5.9, 0.74, 0.8), ('dieda', 1, 145, 6.0, 0.74, 0.8), ('haiwei', -1, 151, 6.1, 0.72, 0.8), ('yaofang', 1, 157, 6.0, 0.74, 0.8), ('dapaidang', -1, 164, 6.0, 0.74, 0.8))
+
+
 def signs():
+    for key, s, y, z, k, gain in SMALL:
+        w = layout(key)[0] * k; sign(key, at(s * (HALF - 0.30 - w / 2), y, 0, z), ON, gain, arm=(s, 0.45), glossy=False, scale=k)
     for key, s, y, z, k, gain in SIGNBOARD:
         w = layout(key)[0] * k; sign(key, at(s * (HALF - 0.45 - w / 2), y, 0, z), ON, gain, arm=(s, 0.55), glossy=False, scale=k)
     for key, s, y, z in ACROSS:
@@ -101,7 +108,7 @@ def signs():
 
 def lamps():
     merge('hk_street_light_2')
-    m = lamp_glass('街灯罩', (1.0, 0.78, 0.50), 16)
+    m = lamp_glass('街灯罩', (1.0, 0.78, 0.50), 16, street=True)
     for i, y in enumerate(range(4, 236, 29)):
         s = 1 if i % 2 else -1
         for x in stand('hk_street_light_2', (s * (KERB + 0.55), y, 0.14), 0):
@@ -110,7 +117,7 @@ def lamps():
                 for j, q in enumerate(x.data.materials):
                     x.data.materials[j] = m if 'Glass' in q.name else q
         for dx in (-2.9, 2.9):
-            l = area('街灯', (s * (KERB + 0.55) + dx, y, 10.2), (s * (KERB + 0.55) + dx, y, 0), (0.9, 0.35), (1.0, 0.70, 0.38), 380, 150, neon=False); l.visible_glossy = False
+            l = area('街灯', (s * (KERB + 0.55) + dx, y, 10.2), (s * (KERB + 0.55) + dx, y, 0), (0.9, 0.35), (1.0, 0.70, 0.38), 380, 150, neon=False); l.visible_glossy = False; MAINS.append(l.data)
 
 
 def furniture(rnd):
@@ -130,10 +137,30 @@ def furniture(rnd):
         stand('hk_cone', (x, y, 0))
     for x, y, rz in ((-KERB + 0.55, 79.0, 90),):
         stand('hk_road_block', (x, y, 0), rz)
-    for i in range(80):
+    for i in range(190):
         s, y, z = rnd.choice((-1, 1)), rnd.uniform(36, 232), 4.2 + 3.0 * rnd.randint(0, 5) + rnd.choice((0.2, 0.35)); r = rnd.random() < 0.55
         place('exterior_aircon_unit', (s * (HALF - 0.24), y, z), 90 if s < 0 else -90, 1, [['exterior_aircon_unit', 'exterior_aircon_unit_rusted'][r]], (-0.5 if r else 0.5, 0, 0))
-    wires([((-HALF, y, rnd.uniform(14, 20)), (HALF, y + rnd.uniform(-5, 5), rnd.uniform(14, 20)), rnd.uniform(0.5, 1.4)) for y in range(66, 236, 7)], 0.010)
+    wires([((-HALF, y, rnd.uniform(14, 20)), (HALF, y + rnd.uniform(-5, 5), rnd.uniform(14, 20)), rnd.uniform(0.5, 1.4)) for y in range(66, 212, 7)], 0.010)
+
+
+def dress_walls(rnd, blocks):
+    """旧楼立面的杂物：每栋交界处的落水管、二楼的铁皮檐篷、挂在外墙的电缆。"""
+    P = lib('modular_pipes'); up = {}
+    for kind, dx, cx in (('pvc', 1.40, 2.0), ('metal', -0.70, -0.10)):
+        up[kind] = [fuse('落水管·' + kind, [(P[f'pipe_200cm_{kind}'][0], Matrix.Translation((dx, 0, 2.0 * i)) @ P[f'pipe_200cm_{kind}'][1]) for i in range(12)] + [(P[f'pipe_support_{kind}'][0], Matrix.Translation((cx, 0, 2.0 * i)) @ P[f'pipe_support_{kind}'][1]) for i in range(12)])]
+    m, T = Mat('铁皮檐·街'), tex('corrugated_iron_02'); o = m.n('ShaderNodeObjectInfo'); uv = m.n('ShaderNodeTexCoord').outputs['UV']
+    m.set(m.out, 'Surface', m.n('ShaderNodeBsdfPrincipled', Base_Color=m.vec('MULTIPLY', m.img(T['Diffuse'], uv, True), o.outputs['Color']), Roughness=m.img(T['Rough'], uv), Metallic=0.3, Coat_Weight=0.7, Coat_Roughness=0.08, Normal=m.n('ShaderNodeNormalMap', Strength=1.0, Color=m.img(T['nor_gl'], uv)).outputs[0]).outputs[0])
+    for s, a, b, H, back in blocks:
+        X = s * (HALF + back)
+        for y, kind in ((a + 0.22, 'pvc'), (a + 0.42, 'metal'), (b - 0.25, 'pvc'))[: 2 + (rnd.random() < 0.5)]:
+            put(up[kind], Matrix.Translation((X - s * 0.10, y, 3.95)) @ Matrix.Rotation(math.pi / 2 * -s, 4, 'Z') @ Matrix.Diagonal((1, 1, (3.0 * H - 3) / 24.0, 1)))
+        y = a + 0.9
+        while y < b - 2.4:
+            w = rnd.uniform(1.5, 2.6); lv = rnd.choice((1, 1, 2, 2, 3, 4, 5)); z = 3.0 * lv + 1.2 + 2.62
+            if rnd.random() < 0.55 and lv < H:
+                d = 0.75; x = link(bpy.data.objects.new('檐篷', mesh('檐篷', [(X, y, z), (X, y + w, z), (X - s * d, y + w, z - 0.26), (X - s * d, y, z - 0.26)], [(0, 1, 2, 3)], [m.m], False, [(0, 0), (w / 1.5, 0), (w / 1.5, 0.5), (0, 0.5)]))); x.color = (*rnd.choice(((0.55, 0.55, 0.55), (0.30, 0.52, 0.40), (0.62, 0.30, 0.24), (0.34, 0.44, 0.62), (0.58, 0.50, 0.32))), 1)
+            y += w + rnd.uniform(0.3, 1.6)
+    wires([((s * (HALF - 0.06), y, z + rnd.uniform(-0.15, 0.15)), (s * (HALF - 0.06), y + 9, z + rnd.uniform(-0.15, 0.15)), rnd.uniform(0.12, 0.4)) for s in (-1, 1) for y in range(36, 228, 9) for z in (4.35, 4.5, 7.2, 10.3)], 0.009)
 
 
 def drive(root, x, y480, v, rz, first=379, last=735):
@@ -153,6 +180,6 @@ def traffic():
 def build():
     # 先放车和字：它们要刷新场景取尺寸，物体少的时候做才快
     rnd = random.Random(8); traffic(); boxes(rnd); ground(); signs(); lamps(); furniture(rnd)
-    walls(rnd, '街', HALF, Y0, Y1, lambda i: (6, 8, 7, 9, 6, 8, 7)[i % 7], lambda y: ON + rnd.uniform(0, 6), gaps=(GAP,), share=0.46, width=(3, 5), shops=True)
+    blocks = walls(rnd, '街', HALF, Y0, Y1, lambda i: (6, 8, 7, 9, 6, 8, 7)[i % 7], lambda y: ON + rnd.uniform(0, 6), gaps=(GAP,), share=0.52, width=(3, 5), shops=True); dress_walls(rnd, blocks)
     # 巷口两侧的墙角
     c = wall_mat('墙角', 'dirty_concrete', 3.0, 0.035); link(bpy.data.objects.new('墙角', mesh('墙角', *beams([((-HALF - 0.18, y, 0), (-HALF - 0.18, y, 24), 0.24) for y in (GAP[1] - 0.05, GAP[2] + 0.05)]), [c], False)))

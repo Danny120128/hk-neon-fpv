@@ -10,8 +10,9 @@ from timeline import FPS
 G = 4.6  # 燃烧中的星很轻，等效重力比 9.8 小
 GOLD, SILVER, RED, GREEN, BLUE, VIOLET, AMBER, PINK, AQUA = (1.0, 0.50, 0.12), (0.92, 0.95, 1.0), (1.0, 0.07, 0.05), (0.10, 1.0, 0.22), (0.10, 0.26, 1.0), (0.60, 0.14, 1.0), (1.0, 0.32, 0.04), (1.0, 0.14, 0.42), (0.10, 0.85, 1.0)
 KIND = {  # 星数, 初速, 阻力, 寿命(秒), 拖尾(秒), 管径(米), 亮度
-    'peony': (190, 150, 1.75, 2.3, 0.26, 0.42, 34), 'mum': (230, 185, 1.75, 2.9, 0.62, 0.36, 30), 'willow': (170, 112, 1.05, 5.4, 1.55, 0.34, 26), 'palm': (34, 150, 1.45, 3.0, 1.05, 0.80, 34), 'ring': (72, 128, 1.5, 2.1, 0.30, 0.50, 36), 'small': (90, 88, 1.9, 1.6, 0.22, 0.34, 34), 'mine': (64, 118, 1.15, 2.0, 0.55, 0.42, 24)}
+    'peony': (190, 150, 1.75, 2.3, 0.26, 0.42, 34), 'mum': (230, 185, 1.75, 2.9, 0.62, 0.36, 30), 'willow': (170, 112, 1.05, 5.4, 1.55, 0.34, 26), 'palm': (34, 150, 1.45, 3.0, 1.05, 0.80, 34), 'ring': (72, 128, 1.5, 2.1, 0.30, 0.50, 36), 'small': (90, 88, 1.9, 1.6, 0.22, 0.34, 34), 'fan': (13, 138, 1.05, 2.5, 1.15, 0.62, 26)}
 SAMPLES, SIDES = 10, 3
+BARGE = (-690, -450, -210)  # 趸船的 x
 
 
 def plan():
@@ -28,9 +29,9 @@ def plan():
         k = ('mum', 'peony', 'peony', 'ring', 'mum', 'palm', 'peony')[i % 7]; x = (-760, -330, -560, -110, -660, -440, -220)[i % 7]; z = (335, 238, 296, 205, 262, 366, 310)[(i * 3) % 7]; a, b = tone[(i * 4) % 9]; add(f, k, x, -640 + 60 * math.sin(i * 1.7), z, a, b, r.uniform(0.95, 1.3)); f += np.interp(f, [1226, 1262, 1300], [6.2, 4.6, 3.6]); i += 1
     for f in range(1232, 1334, 9):  # 低空小弹
         add(f, 'small', r.uniform(-860, -60), -690, r.uniform(95, 150), *tone[r.integers(9)], r.uniform(0.9, 1.2))
-    for n, f in enumerate(range(1236, 1332, 12)):  # 趸船上扇形喷射
-        for d in (-1, 0, 1):
-            add(f + abs(d), 'mine', (-660, -440, -230)[n % 3] + d * 34, -720, 4, *tone[(n * 2) % 9], 1.0)
+    for n, f in enumerate(range(1230, 1336, 15)):  # 三艘趸船齐发扇形彗星，逐发扫开
+        for i, x in enumerate(BARGE):
+            S_.append((f + 2 * i, 'fan', x, -720.0, 2.0, *((GOLD, AMBER), (SILVER, AQUA), (GOLD, RED), (AQUA, BLUE))[n % 4], 1.0 if n % 2 else -1.0))
     for q in ((1332, -610, 310, 1.3), (1337, -280, 325, 1.35), (1343, -440, 385, 1.6), (1349, -780, 270, 1.25), (1353, -120, 285, 1.25), (1358, -520, 285, 1.3), (1362, -340, 350, 1.45)):  # 收尾：金柳铺满
         add(q[0], 'willow', q[1], -640, q[2], GOLD, AMBER, q[3])
     return S_
@@ -47,15 +48,15 @@ def stars(shells):
         col['ca'].append(v3(np.broadcast_to(ca, (m, 3)))); col['cb'].append(v3(np.broadcast_to(cb, (m, 3)))); col['gain'].append(w(gain)); col['seed'].append(w(r.random(m))); col['tail'].append((o * u[None, :, None]).ravel())
         i = np.arange(m)[:, None, None] * SAMPLES * SIDES + np.arange(SAMPLES - 1)[None, :, None] * SIDES; j = np.arange(SIDES); k = (j + 1) % SIDES; F.append(np.stack([i + j, i + k, i + SIDES + k, i + SIDES + j], -1).reshape(-1, 4) + n); n += o.size
     for f, kind, x, y, z, ca, cb, s in shells:
-        m, v0, drag, life, tail, rad, gain = KIND[kind]; t0 = f / FPS; m = int(m * min(1.3, s)); c = np.array([x, y, z])
+        m, v0, drag, life, tail, rad, gain = KIND[kind]; t0 = f / FPS; way = s; s = abs(s); m = int(m * min(1.3, s)); c = np.array([x, y, z])
         if kind == 'ring':
             t = np.arange(m) * 2 * np.pi / m; q = r.normal(size=(2, 3)); q[0] /= np.linalg.norm(q[0]); q[1] -= q[0] * (q[0] @ q[1]); q[1] /= np.linalg.norm(q[1]); d = np.cos(t)[:, None] * q[0] + np.sin(t)[:, None] * q[1]; core = r.normal(size=(m // 2, 3)); d = np.concatenate([d, core / np.linalg.norm(core, axis=1, keepdims=True) * 0.38]); m = len(d)
-        elif kind == 'mine':
-            d = np.c_[r.normal(0, 0.20, m), r.normal(0, 0.10, m), r.uniform(0.55, 1.05, m)]
+        elif kind == 'fan':
+            q = np.radians(np.linspace(-40, 40, m)) * np.sign(way); d = np.c_[np.sin(q), 0 * q, np.cos(q)] * (1 - 0.10 * np.abs(np.sin(q)))[:, None]; t0 = t0 + np.arange(m) * 0.045
         else:  # 均匀球面
             i = np.arange(m) + 0.5; ph, th = np.arccos(1 - 2 * i / m), np.pi * (1 + 5 ** 0.5) * i; d = np.stack([np.cos(th) * np.sin(ph), np.sin(th) * np.sin(ph), np.cos(ph)], 1); d += r.normal(0, 0.05, d.shape); d *= r.uniform(0.93, 1.05, (m, 1))
         d = d * v0 * s ** 0.5; add(c, d, t0, drag, life * r.uniform(0.82, 1.12, m), tail, rad * s ** 0.4, gain, ca, cb)
-        if kind != 'mine':  # 升空尾迹：由起点、终点和飞行时间反解初速
+        if kind != 'fan':  # 升空尾迹：由起点、终点和飞行时间反解初速
             T, k = 1.7, 0.9; e = (1 - math.exp(-k * T)) / k; o = np.array([x * 0.985 - 5, y - 60.0, 3.0]); q = (c - o + np.array([0, 0, G / k * (T - e)])) / e; add(o, q[None], t0 - T, k, np.array([T]), 0.42, 0.45, 9.0, GOLD, AMBER)
     d = mesh('烟花', *(np.concatenate(q) for q in (A['c'], F)), [star_mat()], False)
     for k, q in {**A, **col}.items():
@@ -102,7 +103,7 @@ def flashes(shells, voices=14):
     for i in range(voices):
         l = bpy.data.lights.new('爆闪', 'POINT'); l.shadow_soft_size = 16; x = link(bpy.data.objects.new('爆闪', l)); x.visible_glossy = x.visible_camera = x.visible_volume_scatter = False; mine = shells[i::voices]; F, P, C, E = [1100], [mine[0][2:5]], [mine[0][5]], [(1100, 0.0)]
         for b, kind, px, py, pz, ca, cb, s in mine:
-            k = {'willow': 1.5, 'small': 0.35, 'mine': 0.22}.get(kind, 1.0) * s; F.append(b); P.append((px, py, pz)); C.append(ca); E += [(b - 0.5, 0.0), (b, 4.4e6 * k), (b + 3, 3.0e6 * k), (b + 14, 1.4e6 * k), (b + 34, 0.4e6 * k), (b + 48, 0.0)]
+            k = {'willow': 1.5, 'small': 0.35, 'fan': 0.30}.get(kind, 1.0) * abs(s); pz += 45 * (kind == 'fan'); F.append(b); P.append((px, py, pz)); C.append(ca); E += [(b - 0.5, 0.0), (b, 4.4e6 * k), (b + 3, 3.0e6 * k), (b + 14, 1.4e6 * k), (b + 34, 0.4e6 * k), (b + 48, 0.0)]
         E = sorted(E); last = -1; E = [(last := max(a, last + 0.01), b) for a, b in E]
         for j in range(3):
             keys(x, 'location', F, [p[j] for p in P], j, 'CONSTANT'); keys(l, 'color', F, [0.25 + 0.75 * c[j] for c in C], j, 'CONSTANT')
@@ -114,17 +115,17 @@ def smoke(shells):
     """硝烟：炸点附近的软边烟团，顺风漂、慢慢散开，颜色跟着附近的爆闪走。"""
     m = Mat('硝烟'); M = m.math; o = m.n('ShaderNodeObjectInfo'); c = m.n('ShaderNodeTexCoord').outputs['Object']; q = m.vec('ADD', c, m.n('ShaderNodeCombineXYZ', X=M('MULTIPLY', o.outputs['Random'], 31.0), Y=M('MULTIPLY', o.outputs['Random'], 17.0)).outputs[0]); n = m.n('ShaderNodeTexNoise', Vector=q, Scale=1.6, Detail=6.0, Roughness=0.58, Distortion=0.5).outputs[0]
     a = M('MULTIPLY', M('MULTIPLY', m.ramp(m.vec('LENGTH', c), 1.0, 0.15), m.ramp(n, 0.40, 0.74)), o.outputs['Alpha']); m.set(m.out, 'Surface', m.n('ShaderNodeMixShader', **{'0': a, '1': m.n('ShaderNodeBsdfTransparent').outputs[0], '2': m.n('ShaderNodeEmission', Color=o.outputs['Color'], Strength=1.0).outputs[0]}).outputs[0]); m.m.cycles.emission_sampling = 'NONE'
-    d = mesh('烟团', [(-1, 0, -1), (1, 0, -1), (1, 0, 1), (-1, 0, 1)], [(0, 1, 2, 3)], [m.m], False); big = [s for s in shells if s[1] not in ('mine', 'small')]; f = np.arange(1150, 1441, 2.0)
+    d = mesh('烟团', [(-1, 0, -1), (1, 0, -1), (1, 0, 1), (-1, 0, 1)], [(0, 1, 2, 3)], [m.m], False); big = [s for s in shells if s[1] not in ('fan', 'small')]; f = np.arange(1150, 1441, 2.0)
     for i, (b, kind, x, y, z, ca, cb, s) in enumerate(big):
         if i % 2 and kind != 'willow':
             continue
         t = np.clip((f - b) / FPS, 0, None); R = 46 * s * (1 - np.exp(-1.6 * t)) + 9 * t + 6; ob = link(bpy.data.objects.new('硝烟', d)); ob.visible_shadow = ob.visible_diffuse = False; g = np.zeros((len(f), 3))
         for b2, k2, x2, y2, z2, c2, _, s2 in shells:
-            w = np.exp(-((x2 - x) ** 2 + (z2 - z) ** 2) / (2 * 120.0 ** 2)) * {'mine': 0.2, 'small': 0.3}.get(k2, 1.0); e = np.where(f >= b2, np.exp(-(f - b2) / 11.0), 0) * w; g += e[:, None] * (np.array(c2) * 0.8 + 0.2)
+            w = np.exp(-((x2 - x) ** 2 + (z2 - z) ** 2) / (2 * 120.0 ** 2)) * {'fan': 0.2, 'small': 0.3}.get(k2, 1.0); e = np.where(f >= b2, np.exp(-(f - b2) / 17.0), 0) * w; g += e[:, None] * (np.array(c2) * 0.8 + 0.2)
         for j, p in enumerate((x + 5.5 * t, np.full(len(f), y + 26), z - 1.2 * t)):
             keys(ob, 'location', f, p, j)
         for j in range(3):
-            keys(ob, 'scale', f, R if j != 1 else np.ones(len(f)), j); keys(ob, 'color', f, 0.050 * g[:, j] + 0.0012, j)
+            keys(ob, 'scale', f, R if j != 1 else np.ones(len(f)), j); keys(ob, 'color', f, 0.13 * g[:, j] + 0.0015, j)
         keys(ob, 'color', f, np.where(f >= b, np.clip(t / 0.5, 0, 1) * np.exp(-t / 4.2) * 0.85, 0), 3)
 
 

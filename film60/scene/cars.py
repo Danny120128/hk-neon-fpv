@@ -8,7 +8,7 @@ import math, sys
 from pathlib import Path
 import bmesh, bpy
 from mathutils import Matrix, Vector
-from kit import SCALE, Mat, area, lamp_glass, lib, link, solid
+from kit import BENCH, SCALE, Mat, area, lamp_glass, lib, link, solid
 
 FONT = '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc'
 if not Path(FONT).exists():
@@ -159,10 +159,12 @@ def slab(name, m, loc, size, bevel=0.0):
 
 def text(s, m, M, h, w=None):
     c = bpy.data.curves.new(s, 'FONT'); c.body, c.size, c.align_x, c.align_y = s, h, 'CENTER', 'CENTER'; c.font = bpy.data.fonts.load(FONT, check_existing=True); c.materials.append(mat(m))
-    x = link(bpy.data.objects.new(s, c)); x.matrix_world = M; bpy.context.view_layer.update()
-    if w and x.dimensions.x > w:
-        x.scale.x *= w / x.dimensions.x
-    return x
+    x = bpy.data.objects.new(s, c); x.matrix_world = M
+    if w:  # 太长就压窄；字宽在空场景里量
+        BENCH.collection.objects.link(x); BENCH.view_layers[0].update(); k = x.dimensions.x; BENCH.collection.objects.unlink(x)
+        if k > w:
+            x.scale.x *= w / k
+    return link(x)
 
 
 def write_on(faces, s, m, high=1.0, wide=0.86):
