@@ -8,7 +8,7 @@
 """
 import argparse, json, math, random, resource, sys, time
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # 用 blender -b -P 跑时，脚本目录不在搜索路径里
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scene'))  # 公用零件和车辆在 scene/ 里
 from kit import *
 
 a = argparse.ArgumentParser(); a.add_argument('--state', choices=('on', 'off', 'both'), default='both'); a.add_argument('--out', required=True); a.add_argument('--crop'); a.add_argument('--no-rain', action='store_true')

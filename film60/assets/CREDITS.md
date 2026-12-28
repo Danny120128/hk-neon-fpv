@@ -54,9 +54,13 @@
 - [HK Observation Wheel I346921623802063A0](https://sketchfab.com/3d-models/0ef98511f888410ab4d46f4ed4c32a91)，作者 patrick.young
 - [Toyota Crown Comfort (Hong Kong taxi)](https://sketchfab.com/3d-models/a8f3ad22901643809ca72450ac3cc5f6)，作者 hpgod_3dhub14
 
-## 香港政府三维建筑（只在用上时署名）
+## 香港政府三维建筑
 
-建筑模型来自香港特别行政区政府地政总署，知识产权归政府所有。
+建筑模型来自香港特别行政区政府地政总署，知识产权归政府所有。用到图幅 `11-SW-8B`、`11-NW-24C`，只取几何，去掉贴图，另配夜间立面。
+
+## 招牌字体（SIL OFL 1.1）
+
+招牌灯管走线从 [Noto Sans TC](https://fonts.google.com/noto/specimen/Noto+Sans+TC)、[Noto Serif TC](https://fonts.google.com/noto/specimen/Noto+Serif+TC)、[LXGW WenKai TC](https://fonts.google.com/specimen/LXGW+WenKai+TC)、[Yuji Boku](https://fonts.google.com/specimen/Yuji+Boku)、[Huninn](https://fonts.google.com/specimen/Huninn) 的字形提取。
 
 ## CC0（Poly Haven，无需署名）
 

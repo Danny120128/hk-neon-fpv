@@ -133,6 +133,8 @@ def release():
 
 def gov3d(a, kind, res):
     """政府三维建筑：文件名里带图幅编号就认得出，例如 11-SW-8B.zip、3DVM_11SW8B_glTF.zip。"""
+    if (HERE / a.get('geo', '-')).is_file():  # 用得上的几何已经取出入库
+        return 0
     out, k = CACHE / kind / a['id'], norm(a['id'])
     arc = out / f'{a["id"]}.zip'
     if arc.exists() and lock.get(str(arc.relative_to(CACHE))) == sha(arc):
@@ -189,14 +191,12 @@ def docs():
     auto = lambda k: sum(a['src'] != 'sketchfab' for a in MAN[k])
     g = MAN['gov3d']
     t = ['# 需要你提供的模型', '', f'由 `fetch.py --docs` 从 `manifest.json` 生成。{auto("models")} 个模型、{auto("materials")} 套材质、{auto("hdris")} 张 HDRI 不用登录，`fetch.py` 会自动下好。', '',
-         '## 一、香港政府三维建筑（还缺的只有这一批）', '',
-         f'[{g["name"]}]({g["page"]})（[数据集说明]({g["dataset"]})）：地政总署的带贴图单体建筑，覆盖全港；国金、会展、环球贸易广场按位置落在下表这几张图幅里。下载页没有要求注册账号；可免费下载、分发、商用，条件是注明来源，另有一条弥偿条款。', '',
-         '1. 打开上面的链接，读完条款，由你本人勾选“已阅读并同意使用条款”。这一步不能代做，所以没有代下。',
-         '2. 格式选 glTF，按图幅编号下载下表这几张。',
-         '3. 在仓库网页[新建一个 Release](https://github.com/Danny120128/hk-neon-fpv/releases/new)，标签填 `film60-assets`，把压缩包原样拖进去发布。每个文件最多 2 GB；文件名里保留图幅编号，`fetch.py` 会自动认领、解压。',
-         '4. Release 说明里写明来源：`建筑模型来自香港特别行政区政府地政总署，知识产权归政府所有`。', '',
-         '| 图幅 | 要用的建筑 |', '| --- | --- |'] + [f'| `{x["id"]}` | {x["use"]} |' for x in g['tiles']]
-    t += ['', '没有这批也能开工：汇丰、渣打、遮打大厦、圣佐治大厦、中银已有免登录的精细模型；国金、会展、环球贸易广场只有按地图数据拉起的方柱轮廓，只能放远景。', '',
+         '## 一、香港政府三维建筑（已补齐）', '',
+         f'来源是地政总署的[{g["name"]}]({g["page"]})（[数据集说明]({g["dataset"]})）。可免费下载、分发、商用，条件是注明来源，另有一条弥偿条款；使用条款只能由本人勾选。', '',
+         '夜景只要建筑几何，不要白天的照片贴图，所以用 `gov.py` 把几何取出来压成小文件直接入库，原压缩包不用再传。', '',
+         '| 图幅 | 用到的建筑 | 入库文件 |', '| --- | --- | --- |'] + [f'| `{x["id"]}` | {x["use"]} | `assets/{x["geo"]}` |' for x in g['tiles']]
+    t += ['', '会展中心和中环广场在 `11-SW-9D`。早先的清单写成 `11-SW-9B`，那张图幅里只有海滨的地形、树和街道设施。城市图 `harbour_map` 里的会展带屋顶细节，隔海远景够用，所以 `11-SW-9D` 目前不用下。', '',
+          '以后要加图幅：同意条款后选 glTF 下载，再运行 `python film60/assets/gov.py --sheet 图幅.zip --out film60/assets/gov/名字.npz`。', '',
           '## 二、Sketchfab 的 11 个原选模型（可选）', '',
           'Sketchfab 现在只能用 Epic Games 账号注册，而且[要求年满 18 岁](https://help.sketchfab.com/en/articles/16152131-creating-an-account)。未满 18 岁就不要注册，用下表的替代即可，片子照样能做完。', '',
           '| 原选 | 用途 | 免登录替代 | 差别 |', '| --- | --- | --- | --- |']
@@ -205,13 +205,14 @@ def docs():
         t.append(f'| [{a["name"]}](https://sketchfab.com/3d-models/{a["uid"]})，{a["mb"]:.0f} MB | {a["use"]} | {"；".join(sub)} | {a["gap"]} |')
     t += ['', '已满 18 岁、想换回原选的，二选一：', '',
           '- **自动**：登录后在 [Password & API](https://sketchfab.com/settings/password) 复制 API Token。自己的机器设环境变量 `SKETCHFAB_TOKEN`；Claude 云端会话在环境设置的 Network secrets 里加一条：网站 `api.sketchfab.com`，请求头 `Authorization`，前缀 `Token`（不是默认的 `Bearer`），值填 API Token。Token 等于账号钥匙，不要贴进聊天或仓库。',
-          '- **手动**：打开链接 → Download 3D Model → 选 **GLB**，拖进同一个 Release，文件名不用改；说明里加一句 `3D 模型来自 Sketchfab，CC BY 4.0，作者名单见 film60/assets/CREDITS.md`。', '',
-          '两类文件也都可以放进 `film60/assets/manual/` 再 `git push`（每个最多 100 MB）；Sketchfab 的要改名成 `' + '`、`'.join(f'{a["id"]}.glb' for a in MAN['models'] if a['src'] == 'sketchfab') + '`。']
+          '- **手动**：打开链接 → Download 3D Model → 选 **GLB**，在仓库网页[新建一个 Release](https://github.com/Danny120128/hk-neon-fpv/releases/new)，标签填 `film60-assets`，把文件拖进去，文件名不用改；说明里加一句 `3D 模型来自 Sketchfab，CC BY 4.0，作者名单见 film60/assets/CREDITS.md`。', '',
+          '也可以放进 `film60/assets/manual/` 再 `git push`（每个最多 100 MB），这样要改名成 `' + '`、`'.join(f'{a["id"]}.glb' for a in MAN['models'] if a['src'] == 'sketchfab') + '`。']
     (HERE / 'MANUAL.md').write_text('\n'.join(t) + '\n', 'utf-8')
     c = ['# 素材署名', '', '由 `fetch.py --docs` 从 `manifest.json` 生成。CC BY 4.0 的模型必须署名，片尾或发布说明里要带上这份名单。所有模型都有修改（缩放、换材质、删件、补细节），也要一并写明。']
     for h, src in (('CC BY 4.0（作者发布在 Sketchfab，经 Objaverse 公开镜像下载）', 'objaverse'), ('CC BY 4.0（Sketchfab 原选模型，只在用上时署名）', 'sketchfab')):
         c += ['', f'## {h}', ''] + [f'- [{a["name"]}](https://sketchfab.com/3d-models/{a["uid"]})，作者 {a["author"]}' + (f'；{a["credit"]}' if 'credit' in a else '') for a in MAN['models'] if a['src'] == src]
-    c += ['', '## 香港政府三维建筑（只在用上时署名）', '', '建筑模型来自香港特别行政区政府地政总署，知识产权归政府所有。']
+    c += ['', '## 香港政府三维建筑', '', '建筑模型来自香港特别行政区政府地政总署，知识产权归政府所有。用到图幅 ' + '、'.join(f'`{x["id"]}`' for x in MAN['gov3d']['tiles']) + '，只取几何，去掉贴图，另配夜间立面。',
+          '', '## 招牌字体（SIL OFL 1.1）', '', '招牌灯管走线从 [Noto Sans TC](https://fonts.google.com/noto/specimen/Noto+Sans+TC)、[Noto Serif TC](https://fonts.google.com/noto/specimen/Noto+Serif+TC)、[LXGW WenKai TC](https://fonts.google.com/specimen/LXGW+WenKai+TC)、[Yuji Boku](https://fonts.google.com/specimen/Yuji+Boku)、[Huninn](https://fonts.google.com/specimen/Huninn) 的字形提取。']
     for s, n, u in (('polyhaven', 'Poly Haven', 'https://polyhaven.com/a/'), ('ambientcg', 'ambientCG', 'https://ambientcg.com/a/')):
         c += ['', f'## CC0（{n}，无需署名）', '', '、'.join(f'[{a["id"]}]({u}{a["id"]})' for k in ('models', 'materials', 'hdris') for a in MAN[k] if a['src'] == s)]
     (HERE / 'CREDITS.md').write_text('\n'.join(c) + '\n', 'utf-8')

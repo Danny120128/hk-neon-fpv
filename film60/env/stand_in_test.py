@@ -7,7 +7,7 @@
 """
 import argparse, resource, sys, time
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # 用 blender -b -P 跑时，脚本目录不在搜索路径里
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scene'))  # 公用零件和车辆在 scene/ 里
 from kit import *
 from cars import bus, lorry, minibus, taxi, van
 

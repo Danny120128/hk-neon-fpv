@@ -40,7 +40,7 @@ python3 film60/assets/fetch.py      # 下载素材（约 1.1 GB），校验 sha2
 /opt/film60/venv/bin/python film60/assets/prep.py   # 把原作弯成弧形的中环几栋楼扳直，约 10 秒
 ```
 
-还缺国金、会展、环球贸易广场，来自政府三维地图，要人手动下载，步骤见 [assets/MANUAL.md](assets/MANUAL.md)。没有也能开工，只是这三栋只能放远景。
+国金一、二期和环球贸易广场的几何取自政府三维地图，已经入库（`assets/gov/`），不用再下载；来源和补图幅的做法见 [assets/MANUAL.md](assets/MANUAL.md)。
 
 AutoDL 上先跑一次显卡自检，确认 OptiX 能用，再传大文件：
 
@@ -61,8 +61,9 @@ bash film60/env/install.sh blender --gpu
 ```
 film60/
   env/        VERSION 版本锁 · install.sh 安装 · check_env.py 自检
-              look_test.py 窄巷试渲 · stand_in_test.py 替代模型夜景验收 · kit.py 共用零件 · cars.py 车辆处理
-  assets/     manifest.json 素材总清单 · fetch.py 下载 · prep.py 预处理 · sheet.py 导入验收 · MANUAL.md 需要手动下载的 · CREDITS.md 署名
+              look_test.py 窄巷试渲 · stand_in_test.py 替代模型夜景验收
+  assets/     manifest.json 素材总清单 · fetch.py 下载 · prep.py 预处理 · sheet.py 导入验收 · MANUAL.md 补素材说明 · CREDITS.md 署名
+              gov.py 从政府图幅取建筑几何 · gov/ 取好的几何 · glyphs.py 从字体提取灯管走线 · glyphs.json 取好的走线
               manual/ 手动下载的文件放这里 · cache/ 自动下载的（不入库）
   previews/   给人看的图
   scene/      （阶段二）timeline 分幕与帧号 · camera 变速机位 · materials 湿地面与墙面 · neon 招牌与通电
