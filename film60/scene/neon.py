@@ -4,7 +4,6 @@
 招牌自身坐标：x 向右、z 向上，正面朝 -Y，原点在底板中心。
 """
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
 from kit import *
 from signs import BOXES, SIGNS
 
@@ -165,14 +164,23 @@ def layout(key):
     return W, H, T
 
 
+def blocked(board, s, y0, y1, z0, z1, pad=0.12):
+    """这一侧外墙的这一段有没有招牌。檐篷、空调放之前先问一声，免得插进招牌里。board 每项 (招牌, 侧, y, 中心高, 比例)。"""
+    return any(b[1] == s and y0 - pad < b[2] + 0.12 and y1 + pad > b[2] - 0.12 and abs((z0 + z1) / 2 - b[3]) < (z1 - z0) / 2 + pad + layout(b[0])[1] * b[4] / 2 for b in board)
+
+
 def halo(key, W, H, T, ppm=150):
-    """底板上的光晕：把灯管画成线，再叠几层模糊。"""
-    w, h = max(64, round(W * ppm)), max(64, round(H * ppm)); acc = np.zeros((h, w, 3))
+    """底板上的光晕：把灯管画成 5 像素宽的线，再叠三层高斯模糊。只用 numpy，官方版 Blender 自带的 Python 也能跑。"""
+    w, h = max(64, round(W * ppm)), max(64, round(H * ppm)); acc = np.zeros((h, w, 3)); pad = 80; shape = (h + 2 * pad, w + 2 * pad)
+    fy, fx = np.fft.fftfreq(shape[0])[:, None], np.fft.rfftfreq(shape[1])[None]; spread = sum(k * np.exp(-2 * (np.pi * r) ** 2 * (fx * fx + fy * fy)) for r, k in ((2.5, 0.55), (8, 0.9), (26, 0.9)))
+    disc = np.array([(a, b) for a in range(-2, 3) for b in range(-2, 3) if a * a + b * b < 7])
     for c, lines in T.items():
-        im = Image.new('L', (w, h)); d = ImageDraw.Draw(im)
+        im = np.zeros(shape)
         for l in lines:
-            d.line([((x + W / 2) * ppm, (H / 2 - z) * ppm) for x, z in l], fill=255, width=5)
-        g = sum(k * np.asarray(im.filter(ImageFilter.GaussianBlur(r)), float) / 255 for r, k in ((2.5, 0.55), (8, 0.9), (26, 0.9))); acc += g[..., None] * np.array(c)
+            q = np.asarray(l, float) * [1, -1] * ppm + [W / 2 * ppm + pad, H / 2 * ppm + pad]; n = np.maximum(np.ceil(np.hypot(*(q[1:] - q[:-1]).T) * 2), 1).astype(int)
+            u = np.concatenate([np.linspace(0, 1, k + 1) for k in n]); i = np.repeat(np.arange(len(n)), n + 1); p = np.floor(q[i] + (q[i + 1] - q[i]) * u[:, None]).astype(int)
+            p = (p[:, None] + disc).reshape(-1, 2); im[np.clip(p[:, 1], 0, shape[0] - 1), np.clip(p[:, 0], 0, shape[1] - 1)] = 1
+        g = np.clip(np.fft.irfft2(np.fft.rfft2(im) * spread, s=shape)[pad:pad + h, pad:pad + w], 0, None); acc += g[..., None] * np.array(c)
     acc = 1 - np.exp(-1.15 * acc); im = bpy.data.images.new('光晕·' + key, w, h); px = np.ones((h, w, 4), np.float32); px[..., :3] = (acc ** (1 / 2.2))[::-1]; im.pixels.foreach_set(px.ravel()); im.pack()
     return im
 

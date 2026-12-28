@@ -12,7 +12,7 @@ from mathutils import Vector
 
 from camera import track
 
-SKIP = ('雾域', '雨', '雨丝', '硝烟', '烟花', '海', '船灯', '路灯', '岸灯')
+SKIP = ('雾域', '低云', '电火花', '雨', '雨丝', '硝烟', '烟花', '海', '船灯', '路灯', '岸灯')
 NEED = lambda f: 0.16 if f < 400 else 0.45 if f < 735 else 6.0  # 各段要留的最小净空（米）
 
 
@@ -36,7 +36,7 @@ def moving(x):
 
 
 def main():
-    p = sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parents[1] / 'out/film60.blend'); bpy.ops.wm.open_mainfile(filepath=str(Path(p).resolve())); S = bpy.context.scene; P = np.concatenate([np.zeros((1, 3)), track()['pos']]); ad = S.camera.animation_data
+    a = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]; p = a[0] if a else str(Path(__file__).resolve().parents[1] / 'out/film60.blend'); bpy.ops.wm.open_mainfile(filepath=str(Path(p).resolve())); S = bpy.context.scene; P = np.concatenate([np.zeros((1, 3)), track()['pos']]); ad = S.camera.animation_data
     fcs = [ad.action.layers[0].strips[0].channelbag(ad.action_slot).fcurves.find('location', index=j) for j in range(3)]; off = max(abs(fcs[j].evaluate(f) - P[f, j]) for f in range(1, 1441, 7) for j in range(3))
     if off > 0.01:
         print(f'注意：工程里的镜头和 camera.py 差 {off:.2f} 米，下面按 camera.py 量；改过路径要重新 build')

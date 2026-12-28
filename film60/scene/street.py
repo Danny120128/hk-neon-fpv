@@ -7,7 +7,7 @@ from kit import *
 from camera import ALLEY_U
 from cars import bus, lorry, minibus, slab, taxi, text, van, UP
 from facade import FACTORY, bays, walls
-from neon import beams, ground_links, layout, mesh, rust, sign, wires
+from neon import beams, blocked, ground_links, layout, mesh, rust, sign, wires
 from rooms import pane
 from signs import *
 
@@ -94,6 +94,7 @@ ACROSS = (('h_jinfeng', 1, 101, 11.4), ('h_yindu', -1, 116.5, 12.0), ('h_haixian
 SMALL = (  # 贴着二楼的小招牌，补密度
     ('bingshi', 1, 66, 6.0, 0.62, 0.8), ('dieda', -1, 78.5, 5.9, 0.72, 0.8), ('yaofang', 1, 86, 6.1, 0.72, 0.8), ('zhoumian', -1, 91.5, 5.7, 0.68, 0.8), ('tangshui', 1, 99, 6.2, 0.74, 0.8), ('lifa', -1, 102, 5.8, 0.70, 0.8), ('dapaidang', 1, 108.5, 5.9, 0.72, 0.8),
     ('zhongbiao', -1, 114, 6.1, 0.72, 0.8), ('bingshi', 1, 119, 6.0, 0.70, 0.8), ('kala', -1, 127, 6.2, 0.70, 0.8), ('hotel', 1, 132, 6.1, 0.72, 0.8), ('zhoumian', -1, 139, 5.9, 0.74, 0.8), ('dieda', 1, 145, 6.0, 0.74, 0.8), ('haiwei', -1, 151, 6.1, 0.72, 0.8), ('yaofang', 1, 157, 6.0, 0.74, 0.8), ('dapaidang', -1, 164, 6.0, 0.74, 0.8))
+BOARDS = [b[:5] for b in SMALL + SIGNBOARD] + [(*b, 1.0) for b in ACROSS]
 
 
 def signs():
@@ -139,7 +140,8 @@ def furniture(rnd):
         stand('hk_road_block', (x, y, 0), rz)
     for i in range(190):
         s, y, z = rnd.choice((-1, 1)), rnd.uniform(36, 232), 4.2 + 3.0 * rnd.randint(0, 5) + rnd.choice((0.2, 0.35)); r = rnd.random() < 0.55
-        place('exterior_aircon_unit', (s * (HALF - 0.24), y, z), 90 if s < 0 else -90, 1, [['exterior_aircon_unit', 'exterior_aircon_unit_rusted'][r]], (-0.5 if r else 0.5, 0, 0))
+        if not blocked(BOARDS, s, y - 0.45, y + 0.45, z, z + 0.95):
+            place('exterior_aircon_unit', (s * (HALF - 0.24), y, z), 90 if s < 0 else -90, 1, [['exterior_aircon_unit', 'exterior_aircon_unit_rusted'][r]], (-0.5 if r else 0.5, 0, 0))
     wires([((-HALF, y, rnd.uniform(14, 20)), (HALF, y + rnd.uniform(-5, 5), rnd.uniform(14, 20)), rnd.uniform(0.5, 1.4)) for y in range(66, 212, 7)], 0.010)
 
 
@@ -158,7 +160,10 @@ def dress_walls(rnd, blocks):
         while y < b - 2.4:
             w = rnd.uniform(1.5, 2.6); lv = rnd.choice((1, 1, 2, 2, 3, 4, 5)); z = 3.0 * lv + 1.2 + 2.62
             if rnd.random() < 0.55 and lv < H:
-                d = 0.75; x = link(bpy.data.objects.new('檐篷', mesh('檐篷', [(X, y, z), (X, y + w, z), (X - s * d, y + w, z - 0.26), (X - s * d, y, z - 0.26)], [(0, 1, 2, 3)], [m.m], False, [(0, 0), (w / 1.5, 0), (w / 1.5, 0.5), (0, 0.5)]))); x.color = (*rnd.choice(((0.55, 0.55, 0.55), (0.30, 0.52, 0.40), (0.62, 0.30, 0.24), (0.34, 0.44, 0.62), (0.58, 0.50, 0.32))), 1)
+                d = 0.75; c = rnd.choice(((0.55, 0.55, 0.55), (0.30, 0.52, 0.40), (0.62, 0.30, 0.24), (0.34, 0.44, 0.62), (0.58, 0.50, 0.32)))
+                if blocked(BOARDS, s, y, y + w, z - 0.26, z):
+                    y += w + rnd.uniform(0.3, 1.6); continue
+                x = link(bpy.data.objects.new('檐篷', mesh('檐篷', [(X, y, z), (X, y + w, z), (X - s * d, y + w, z - 0.26), (X - s * d, y, z - 0.26)], [(0, 1, 2, 3)], [m.m], False, [(0, 0), (w / 1.5, 0), (w / 1.5, 0.5), (0, 0.5)]))); x.color = (*c, 1)
             y += w + rnd.uniform(0.3, 1.6)
     wires([((s * (HALF - 0.06), y, z + rnd.uniform(-0.15, 0.15)), (s * (HALF - 0.06), y + 9, z + rnd.uniform(-0.15, 0.15)), rnd.uniform(0.12, 0.4)) for s in (-1, 1) for y in range(36, 228, 9) for z in (4.35, 4.5, 7.2, 10.3)], 0.009)
 

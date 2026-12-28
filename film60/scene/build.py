@@ -1,6 +1,7 @@
 """组装整部片：小巷 → 旧街 → 中环 → 维港，一个世界、一条镜头。
 
 用法：python scene/build.py --out out/film60.blend [--only alley,street,city,fireworks] [--pack]
+官方版 Blender：blender -b --factory-startup --python scene/build.py -- --pack
 """
 import argparse
 import sys
@@ -33,7 +34,7 @@ def frames():
 
 def main():
     a = argparse.ArgumentParser(); a.add_argument('--out', default=str(ASSETS.parent / 'out/film60.blend')); a.add_argument('--only', default='street,alley,city,fireworks'); a.add_argument('--pack', action='store_true'); a.add_argument('--samples', type=int, default=32); a.add_argument('--res', default='1280x720')
-    o = a.parse_args(); t0 = time.time(); want = o.only.split(','); st, al = frames()
+    o = a.parse_args(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]); t0 = time.time(); want = o.only.split(','); st, al = frames()
     if 'street' in want:
         import street; stage('街', street, st, 1, 799)
     if 'alley' in want:
@@ -54,6 +55,7 @@ def main():
     bpy.data.orphans_purge(do_recursive=True)
     if o.pack:
         bpy.ops.file.pack_all()
+    bpy.context.preferences.filepaths.save_version = 0  # 不留 .blend1 备份，一个就 400 多 MB
     bpy.ops.wm.save_as_mainfile(filepath=str(Path(o.out).resolve()), compress=o.pack)
     tri = sum(sum(len(p.vertices) - 2 for p in x.data.polygons[:1]) * len(x.data.polygons) for x in S.objects if x.type == 'MESH' and len(x.data.polygons)); print(f'完成 {time.time() - t0:.0f} 秒：{len(S.objects)} 个物体、{sum(x.type == "LIGHT" for x in S.objects)} 盏灯、约 {tri / 1e6:.1f} 百万三角形，{Path(o.out).stat().st_size / 1e6:.0f} MB')
 

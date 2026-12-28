@@ -9,7 +9,8 @@ BOX, FALL, SLANT = (6.0, 6.0, 9.0), 7.5, 0.055  # 循环块尺寸（米）、落
 
 def drop_mat():
     m = Mat('雨水'); lit = m.n('ShaderNodeMixShader', **{'0': 0.3, '1': m.n('ShaderNodeBsdfTranslucent', Color=(0.95, 0.97, 1, 1)).outputs[0], '2': m.n('ShaderNodeBsdfGlossy', Roughness=0.18).outputs[0]})
-    m.set(m.out, 'Surface', m.n('ShaderNodeMixShader', **{'0': 0.34, '1': m.n('ShaderNodeBsdfTransparent').outputs[0], '2': lit.outputs[0]}).outputs[0])
+    near = m.ramp(m.n('ShaderNodeLightPath').outputs['Ray Length'], 0.45, 1.5, 0.0, 0.34)  # 贴着镜头的雨滴会变成粗棍子，淡掉
+    m.set(m.out, 'Surface', m.n('ShaderNodeMixShader', **{'0': near, '1': m.n('ShaderNodeBsdfTransparent').outputs[0], '2': lit.outputs[0]}).outputs[0])
     return m.m
 
 

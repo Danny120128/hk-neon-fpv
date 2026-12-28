@@ -16,7 +16,7 @@ HOME = Path(__file__).resolve().parents[1]
 
 def main():
     a = argparse.ArgumentParser(); a.add_argument('--blend', default=str(HOME / 'out/film60.blend')); a.add_argument('--out', default=str(HOME / 'previews')); a.add_argument('--frames', help='逗号分隔，或 起:止:步长；不写就是 5 张定格'); a.add_argument('--res', default='1280x720'); a.add_argument('--samples', type=int, default=32); a.add_argument('--threads', type=int, default=0); a.add_argument('--prefix', default='f')
-    o = a.parse_args(); names = {f: n for n, f in STILLS.items()}
+    o = a.parse_args(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]); names = {f: n for n, f in STILLS.items()}
     if not o.frames:
         frames = list(names)
     else:

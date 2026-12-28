@@ -206,7 +206,7 @@ def headlights(x, y, z, watt=900):
     out = []
     for sx in (-x, x):
         l = bpy.data.lights.new('大灯', 'SPOT'); l.energy, l.spot_size, l.spot_blend, l.color, l.shadow_soft_size = watt, math.radians(62), 0.8, (1, 0.93, 0.80), 0.06
-        o = link(bpy.data.objects.new('大灯', l)); o.location = (sx, y, z); o.rotation_euler = Vector((0, -1, -0.16)).to_track_quat('-Z', 'Y').to_euler(); out.append(o)
+        o = link(bpy.data.objects.new('大灯', l)); o.location = (sx, y, z); o.rotation_euler = Vector((0, -1, -0.16)).to_track_quat('-Z', 'Y').to_euler(); o.visible_volume_scatter = False; out.append(o)  # 雾里的光团会糊在车头上
     return out
 
 
@@ -219,7 +219,7 @@ def rig(name, parts, M):
 
 
 # ── 整车 ─────────────────────────────────────────────────────────
-def bus(M, route='1A 尖沙咀碼頭', advert='海濱冰室  絲襪奶茶  自 1968'):
+def bus(M, route='104 堅尼地城', advert='海濱冰室  絲襪奶茶  自 1968'):
     ob, box = carve('bus_kmb_red'); nose = min(v.co.y for v in ob.data.vertices)
     out = [ob, *cabin(-4.75, 5.35, 2.36, ((0.62, 2.40, (0, 1, 4, 5)), (2.46, 4.36, ())), 0.68, 75), *headlights(0.95, nose - 0.05, 0.86)]
     out += [write_on(facing(box['线路屏'], -1), route, '路线字', 1.25), write_on(facing(box['线路屏'], 1), route.split()[0], '路线字', 1.1), write_on(facing(box['白牌'], -1), 'FILM 60', '黑字', 1.1)]
@@ -229,7 +229,7 @@ def bus(M, route='1A 尖沙咀碼頭', advert='海濱冰室  絲襪奶茶  自 1
     return rig('巴士', out, M)
 
 
-def minibus(M, route='8 尖沙咀'):
+def minibus(M, route='8 碧瑤灣'):
     ob, box = carve('minibus_green'); nose = min(v.co.y for v in ob.data.vertices)
     out = [ob, *cabin(-1.9, 2.7, 1.72, ((0.78, 2.42, (0,)),), 0.46, 55), *headlights(0.72, nose - 0.05, 1.0, 600)]
     out += [write_on(facing(box['线路屏'], -1), route, '路线字', 0.95), write_on(facing(box['白牌'], -1), 'FILM 60', '黑字', 1.1)]

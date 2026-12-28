@@ -13,6 +13,7 @@ DIR=${FILM60_HOME:-$DEF}; mkdir -p "$DIR/dl"
 LIBS='libX11.so.6:libx11-6 libXext.so.6:libxext6 libXfixes.so.3:libxfixes3 libXi.so.6:libxi6 libXrender.so.1:libxrender1 libxkbcommon.so.0:libxkbcommon0 libSM.so.6:libsm6 libICE.so.6:libice6 libGL.so.1:libgl1'
 need=(); have=$(ldconfig -p)
 for x in $LIBS; do grep -q "${x%%:*}" <<<"$have" || need+=("${x##*:}"); done
+[ -f /usr/share/fonts/truetype/wqy/wqy-zenhei.ttc ] || need+=(fonts-wqy-zenhei)  # 巴士路线牌、铺头灯箱的中文字，搭场景时要用
 if [ ${#need[@]} -gt 0 ]; then
   echo "补系统库：${need[*]}"; apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${need[@]}"
 fi

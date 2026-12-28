@@ -84,7 +84,7 @@ def group(name, v, f, bid, mat, base=None, top=None, seed=1, pick=None):
         np.minimum.at(lo[:, k], bid, v[f][:, :, k].min(1)); np.maximum.at(hi[:, k], bid, v[f][:, :, k].max(1))
     c = (lo + hi) / 2; H = t - b; rnd = np.random.default_rng(seed).random(n)
     kind = ((c[:, 1] < 330) & (c[:, 0] > -3300) & (c[:, 1] > -900) & (H > 45) & (rnd > 0.12)) | (rnd > 0.90)  # 港岛海旁多是写字楼，山边和九龙多是住宅
-    led = kind & (H > 80) & (c[:, 1] < 160) & (c[:, 1] > -1000) & (np.random.default_rng(seed + 1).random(n) < 0.42)
+    led = kind & (H > 70) & (c[:, 1] < 200) & (c[:, 1] > -1000) & (np.random.default_rng(seed + 1).random(n) < 0.60)
     return link(bpy.data.objects.new(name, mesh(name, v, f, mat if pick is not None else [mat], False, mi=None if pick is None else pick[bid], attr={k: ('FACE', a[bid]) for k, a in (('base', b), ('top', t), ('rnd', rnd), ('kind', kind.astype(float)), ('led', led.astype(float)))})))
 
 
@@ -134,7 +134,7 @@ def buildings():
         out[name] = group(name, P / 50, i.reshape(-1, 3), new[ids[s]], mt or m, Z['base'][keep], roof[keep], pick=which[keep] if mt else None)
     v, f, b, names = gov('central_west'); hero = {names.index('B344541627001063A0'): 'ifc2'}; cc = np.array([v[f[b == i]].reshape(-1, 3)[:, :2].mean(0) for i in range(b.max() + 1)]); one = int(np.argmin(np.hypot(*(cc - SITES['ifc1']).T))); hero[one] = 'ifc1'
     s = ~np.isin(b, list(hero)); vv, ff = compact(v, f[s]); out['中环西'] = group('中环西', vv, ff, b[s], m, seed=5)
-    glass = {'ifc2': curtain('国金二期', 1.5, 4.2, 0.60, 1.5, (0.42, 0.45, 0.50), fin=0.13, sill=0.20, span=4, tone=(0.92, 0.97, 1.0), crown=(352, 2.0, 60)), 'ifc1': curtain('国金一期', 1.5, 4.0, 0.52, 1.4, (0.40, 0.43, 0.47), fin=0.12, span=4, crown=(196, 1.4, 14))}
+    glass = {'ifc2': curtain('国金二期', 1.5, 4.2, 0.40, 1.35, (0.21, 0.23, 0.26), fin=0.13, sill=0.20, span=3, tone=(0.92, 0.97, 1.0), crown=(352, 2.0, 60)), 'ifc1': curtain('国金一期', 1.5, 4.0, 0.42, 1.35, (0.21, 0.23, 0.26), fin=0.12, span=4, crown=(196, 1.4, 14))}
     for i, k in hero.items():
         vv, ff = compact(v, f[b == i]); out[k] = group(k, vv, ff, np.zeros(len(ff), int), glass[k])
     icc = names2.index('B345521825901063A0'); s = b2 != icc; vv, ff = compact(v2, f2[s]); out['西九龙'] = group('西九龙', vv, ff, b2[s], m, seed=9); vv, ff = compact(v2, f2[b2 == icc])
@@ -142,9 +142,41 @@ def buildings():
     return out
 
 
+CLOUD = [0.032, 0.050]  # 低云最浓处的消光系数（每米）、云底亮度
+
+
 def lit_line(name, color, k):
     m = Mat(name); m.set(m.out, 'Surface', m.n('ShaderNodeEmission', Color=(*color, 1), Strength=m.math('MULTIPLY', lit_only(m), k)).outputs[0]); m.m.cycles.emission_sampling = 'NONE'
     return m.m
+
+
+def midlines(x, lo=0.6, hi=3.2, gap=4.8):
+    """窄条面片的中线（世界坐标，米）：同一平面里两条平行、相距 lo–hi 的边界取中间，首尾相接的并成长线。返回 [(起点, 终点)]，略浮在表面外。"""
+    R = np.array(x.matrix_world.to_3x3()); P = np.array([v.co for v in x.data.vertices]) @ R.T + np.array(x.matrix_world.translation); key = {}; same = [key.setdefault(tuple(np.round(p, 2)), i) for i, p in enumerate(P)]; plane, nor, out = {}, {}, []
+    for p in x.data.polygons:
+        q = P[list(p.vertices)]; n = np.cross(q[1] - q[0], q[2] - q[0]); size = np.linalg.norm(n)
+        if size > 1e-6:
+            n = n / size; k = (*np.round(n * 25).astype(int), int(round(float(n @ q[0]) * 2.4))); nor[k] = n; f = [same[v] for v in p.vertices]; c = plane.setdefault(k, {})
+            for e in zip(f, f[1:] + f[:1]):
+                e = tuple(sorted(e)); c[e] = c.get(e, 0) + 1
+    for k, c in plane.items():
+        n, E, S_ = nor[k], [], []; edge = [(P[i], P[j]) for (i, j), q in c.items() if q == 1]
+        for i, j in edge:
+            e = j - i; L = np.linalg.norm(e)
+            if L > 1:
+                e = e / L; e = -e if e[2] < -1e-3 or (abs(e[2]) < 1e-3 and e[0] + e[1] * 1.7 < 0) else e; E.append((e, np.cross(n, e) @ i, *sorted((e @ i, e @ j))))
+        for i, (e, c0, a0, b0) in enumerate(E):
+            S_ += [[e, (c0 + c1) / 2, max(a0, a1), min(b0, b1)] for g, c1, a1, b1 in E[:i] if e @ g > 0.9995 and lo < abs(c0 - c1) < hi and min(b0, b1) - max(a0, a1) > 1.6]
+        done = []
+        for s in sorted(S_, key=lambda s: (round(s[0][2], 2), round(s[0][0], 2), round(s[1]), s[2])):
+            q = next((q for q in done if q[0] @ s[0] > 0.9995 and abs(q[1] - s[1]) < 0.45 and s[2] < q[3] + gap and s[3] > q[2] - gap), None)
+            if q:
+                q[2], q[3] = min(q[2], s[2]), max(q[3], s[3])
+            else:
+                done.append(s)
+        for e, w, i, j in done:
+            o = n * (n @ edge[0][0] + 0.25) + np.cross(n, e) * w; out.append((o + e * (i - 1.6), o + e * (j + 1.6)))
+    return out
 
 
 def clad(name, c, k, tone=(0.80, 0.90, 1.0), rough=0.32, metal=0.65):
@@ -156,18 +188,19 @@ def clad(name, c, k, tone=(0.80, 0.90, 1.0), rough=0.32, metal=0.65):
 
 def landmarks():
     """汇丰、渣打、圣佐治、遮打、中银、长江集团中心：近景模型，换夜间幕墙。"""
-    metal, dark, bank = clad('铝板', (0.26, 0.27, 0.29), 0.012), solid('暗金属', (0.05, 0.055, 0.06), 0.4, 0.6), clad('汇丰钢架', (0.42, 0.44, 0.47), 0.05); L, out = lib('central_towers'), {}
+    metal, dark, bank = clad('铝板', (0.26, 0.27, 0.29), 0.012), solid('暗金属', (0.05, 0.055, 0.06), 0.4, 0.6), clad('汇丰钢架', (0.30, 0.31, 0.33), 0.014); L, out = lib('central_towers'), {}
     for k, g in (('hsbc', curtain('汇丰玻璃', 2.4, 3.9, 0.66, 2.0, (0.16, 0.17, 0.18), span=2, tone=(0.95, 0.97, 1.0))), ('stanchart', curtain('渣打玻璃', 1.5, 3.7, 0.50, 1.5, (0.20, 0.17, 0.15), fin=0.16, sill=0.36, span=3)), ('georges', curtain('圣佐治玻璃', 1.7, 3.8, 0.42, 1.4, span=3)), ('chater', curtain('遮打玻璃', 1.6, 4.2, 0.55, 1.5, span=4))):
         d, m = next(v for n, v in L.items() if n.startswith(k)); d = d.copy()
         for i, q in enumerate(d.materials):
             d.materials[i] = g if q.name.startswith('玻璃') else bank if k == 'hsbc' else metal
         x = link(bpy.data.objects.new(k, d)); x.location = (*SITES[k], 0); x.rotation_euler.z = math.radians(90 if k in ('chater', 'georges') else 0); out[k] = [x]
-    white = lit_line('中银灯带', (0.90, 0.95, 1.0), 8.0); glass = curtain('中银玻璃', 1.6, 3.9, 0.30, 1.5, (0.05, 0.07, 0.10), (0.005, 0.010, 0.018), fin=0.05, sill=0.12, span=3)
+    white, tube = clad('中银铝条', (0.42, 0.44, 0.47), 0.42, (0.62, 0.82, 1.0)), lit_line('中银灯管', (0.72, 0.88, 1.0), 11.0); glass = curtain('中银玻璃', 1.6, 3.9, 0.30, 1.5, (0.05, 0.07, 0.10), (0.005, 0.010, 0.018), fin=0.05, sill=0.12, span=3)
     out['boc'] = stand('boc_tower_b', (*SITES['boc'], 0))
     for x in out['boc']:
         x.data = x.data.copy()
         for i, q in enumerate(x.data.materials):
             x.data.materials[i] = {'blinn1SG': glass, 'mia_material': dark, 'blinn2SG': white}.get(q.name.split('.')[0], metal)
+    bpy.context.view_layer.update(); seg = [(p, q, 0.27) for x in out['boc'] if white in list(x.data.materials) for p, q in midlines(x)]; out['boc'].append(link(bpy.data.objects.new('中银灯管', mesh('中银灯管', *beams(seg), [tube], False)))); print('中银灯管', len(seg), '根')
     # 长江集团中心：不锈钢方塔，平面转 45 度，立面上一格一格的光点
     x, y = SITES['ckc']; w, H = 33.4, 283.0; v = [(x + a * w, y + b * w, z) for z in (0, H) for a, b in ((0, -1), (1, 0), (0, 1), (-1, 0))]
     ckc = curtain('长江中心', 1.2, 4.05, 0.42, 1.3, (0.34, 0.35, 0.37), fin=0.14, sill=0.26, span=4, dots=(7.2, 8.1, 9.0)); out['ckc'] = [link(bpy.data.objects.new('ckc', mesh('ckc', v, [(1, 0, 4, 5), (2, 1, 5, 6), (3, 2, 6, 7), (0, 3, 7, 4), (4, 5, 6, 7)], [ckc], False)))]
@@ -301,7 +334,7 @@ def craft():
         for z, w, k in ((3.6, 25, 1500), (5.55, 24, 1500)):  # 上下两层客舱的顶灯
             obs.append(area('舱灯', at(0, 0, z), at(0, 0, 0), (5.5, w), (1.0, 0.83, 0.58), k, 175, neon=False)); obs[-1].rotation_euler = (0, 0, a)
         for v in (-1, 1):  # 舷边泛光，绿白船身看得清
-            obs.append(area('舷灯', at(0, v * 11, 9), at(0, 0, 3), (26, 1.5), (1.0, 0.90, 0.76), 1500, 120, neon=False))
+            obs.append(area('舷灯', at(0, v * 11, 9), at(0, 0, 3), (26, 1.5), (1.0, 0.90, 0.76), 800, 120, neon=False))
         obs.append(dots('船灯', [at(u, v * 2.6, z) for u in np.linspace(-10, 10, 9) for v in (-1, 1) for z in (3.4, 5.5)] + [at(0, 0, 13)], np.full(37, 0.15), 0.12, 30)); bpy.context.view_layer.update()
         for o in obs:
             o.parent = root
@@ -318,12 +351,25 @@ def craft():
     link(bpy.data.objects.new('趸船', mesh('趸船', *beams([((a - 22, -722, SEA + 0.6), (a + 22, -722, SEA + 0.6), 3.2) for a in (-690, -450, -210)]), [solid('趸船', (0.05, 0.04, 0.035), 0.6)], False)))
 
 
+def clouds(lo=(-900, -260, 150), hi=(700, 760, 480)):
+    """雨后的低云：缠着塔楼上半截，被城市灯光从下面映亮，随风慢慢飘。真体积，有遮挡：吸收 + 自发光近似云里的多次散射，所以没有噪点。"""
+    m = Mat('低云'); M = m.math; p = m.pos(); t = m.n('ShaderNodeValue', {'label': '时间', 'name': '时间'}).outputs[0]; CLOCKS.append(m.m); x, y, z = m.split(p)
+    q = m.vec('ADD', p, m.n('ShaderNodeCombineXYZ', X=M('MULTIPLY', t, 3.0), Y=M('MULTIPLY', t, 1.1), Z=M('MULTIPLY', t, -0.5)).outputs[0]); q = m.vec('MULTIPLY', q, (1 / 130, 1 / 130, 1 / 70)); n = m.n('ShaderNodeTexNoise', Vector=q, Scale=1.0, Detail=4.0, Roughness=0.56).outputs[0]
+    side = M('MULTIPLY', M('MULTIPLY', m.ramp(x, lo[0], lo[0] + 160, 0, 1), m.ramp(x, hi[0], hi[0] - 160, 0, 1)), M('MULTIPLY', m.ramp(y, lo[1], lo[1] + 130, 0, 1), m.ramp(y, hi[1], hi[1] - 160, 0, 1))); band = M('MULTIPLY', m.ramp(z, lo[2], lo[2] + 95, 0, 1), m.ramp(z, hi[2], hi[2] - 120, 0, 1))
+    d = M('MULTIPLY', M('MULTIPLY', m.ramp(n, 0.49, 0.69, 0, 1), CLOUD[0]), M('MULTIPLY', side, band)); glow_ = m.mix(m.ramp(z, 170, 400, 0, 1), (1.0, 0.74, 0.54, 1), (0.34, 0.50, 0.80, 1)); low = m.ramp(z, 170, 400, CLOUD[1], CLOUD[1] * 0.35)
+    m.set(m.out, 'Volume', m.n('ShaderNodeAddShader', **{'0': m.n('ShaderNodeVolumeAbsorption', Color=(0, 0, 0, 1), Density=d).outputs[0], '1': m.n('ShaderNodeEmission', Color=glow_, Strength=M('MULTIPLY', d, low)).outputs[0]}).outputs[0]); m.m.cycles.volume_step_rate = 0.12
+    v = [(a, b, c) for a in (lo[0], hi[0]) for b in (lo[1], hi[1]) for c in (lo[2], hi[2])]; o = link(bpy.data.objects.new('低云', mesh('低云', v, [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)], [m.m], False))); o.visible_diffuse = o.visible_shadow = False
+    return o
+
+
 def build():
     """全部城市。旧街占用的地块要等镜头离开街道（800 帧）才出现原来的楼。"""
     with into('中环街区') as late:
         pass
     with into('城市') as c:
         out = buildings(); marks = landmarks(); terrain(); roof_signs(); craft()
+    with into('低云') as sky:
+        clouds()
     for x in (out['街区'], *marks['chater']):
         c.objects.unlink(x); late.objects.link(x)
-    shown(c, 396, 1440); shown(late, 800, 1440)
+    shown(c, 396, 1440); shown(late, 800, 1440); shown(sky, 396, 1062)  # 转向维港以后低云在身后，不用再算

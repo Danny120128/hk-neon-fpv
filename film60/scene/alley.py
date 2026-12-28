@@ -4,7 +4,7 @@
 """
 import random
 from kit import *
-from neon import ART, GROUND, STRIKE, arc, area, beams, ground_links, mesh, rust, sign, strike, tube_mat, wires
+from neon import ART, GROUND, STRIKE, arc, area, beams, blocked, ground_links, mesh, rust, sign, strike, tube_mat, wires
 from facade import walls
 from signs import *
 from timeline import ON, lit
@@ -29,7 +29,8 @@ def props(rnd):
     """墙上设备与地面杂物。镜头走中间，x 在 ±0.9 米内不放东西。"""
     for i in range(46):
         s, y, z = rnd.choice((-1, 1)), 3.0 + i * 1.2 + rnd.uniform(-0.3, 0.3), 3.0 * rnd.randint(1, 6) + rnd.choice((0.15, 0.3, 0.2)); r = rnd.random() < 0.55
-        place('exterior_aircon_unit', (s * (HALF - 0.22), y, z), 90 if s < 0 else -90, 1, [['exterior_aircon_unit', 'exterior_aircon_unit_rusted'][r]], (-0.5 if r else 0.5, 0, 0))
+        if not blocked([(b[0], b[1], b[2], b[3], b[5]) for b in SIGNBOARD], s, y - 0.45, y + 0.45, z, z + 0.95):
+            place('exterior_aircon_unit', (s * (HALF - 0.22), y, z), 90 if s < 0 else -90, 1, [['exterior_aircon_unit', 'exterior_aircon_unit_rusted'][r]], (-0.5 if r else 0.5, 0, 0))
     at = lambda mid, s, y, rz, off=0.42, z=0.0, k=1.0: place(mid, (s * (HALF - off), y, z), rz, k)
     at('metal_trash_can', -1, 4.4, 100, 0.48); at('trashbag', -1, 5.35, 30); at('trashbag', -1, 5.9, 160, 0.36, 0, 0.9); at('small_lpg_tank', 1, 3.9, 20, 0.36); at('small_lpg_tank', 1, 4.4, 200, 0.38)
     at('plastic_crate_03', 1, 5.8, 84, 0.36); at('plastic_crate_01', 1, 5.83, 12, 0.36, 0.27); at('cardboard_box_01', -1, 8.2, 12, 0.40); at('cardboard_box_01', -1, 8.22, 40, 0.40, 0.33, 0.9); at('utility_box_01', 1, 7.4, -90, 0.28)
@@ -42,7 +43,7 @@ def props(rnd):
     # 铁皮檐篷
     m, T = Mat('铁皮檐'), tex('corrugated_iron_02'); uv = m.vec('SCALE', m.n('ShaderNodeTexCoord').outputs['UV'], Scale=1.0)
     m.set(m.out, 'Surface', m.n('ShaderNodeBsdfPrincipled', Base_Color=m.vec('SCALE', m.img(T['Diffuse'], uv, True), Scale=0.6), Roughness=m.img(T['Rough'], uv), Metallic=0.4, Coat_Weight=0.7, Coat_Roughness=0.08, Normal=m.n('ShaderNodeNormalMap', Strength=1.0, Color=m.img(T['nor_gl'], uv)).outputs[0]).outputs[0])
-    for s, y, w in ((-1, 7.6, 2.6), (1, 11.0, 2.2), (-1, 16.4, 3.0), (1, 21.4, 2.6), (-1, 30.0, 2.8), (1, 37.0, 2.6), (-1, 47.0, 3.0)):
+    for s, y, w in ((-1, 6.5, 2.1), (1, 16.9, 2.0), (-1, 16.4, 3.0), (1, 21.4, 2.6), (-1, 30.0, 2.8), (1, 37.0, 2.6), (-1, 47.0, 3.0)):
         a, b = s * HALF, s * (HALF - 0.95); link(bpy.data.objects.new('檐篷', mesh('檐篷', [(a, y, 3.02), (a, y + w, 3.02), (b, y + w, 2.72), (b, y, 2.72)], [(0, 1, 2, 3)], [m.m], False, [(0, 0), (w / 1.5, 0), (w / 1.5, 0.66), (0, 0.66)])))
     runs = [((-HALF, y, rnd.uniform(5, 16)), (HALF, y + rnd.uniform(-3, 3), rnd.uniform(5, 16)), rnd.uniform(0.2, 0.9)) for y in [4 + 1.7 * i for i in range(31)]] + [((s * (HALF - 0.05), y, z), (s * (HALF - 0.05), y + 9, z + rnd.uniform(-0.3, 0.3)), rnd.uniform(0.15, 0.5)) for s in (-1, 1) for y in range(0, 50, 8) for z in (3.1, 3.3, 6.2)]
     wires(runs, 0.007)
@@ -80,8 +81,17 @@ def signs():
 
 def behind():
     """镜头背后的招牌：画面里看不到牌子，只看到它们打在近处墙面和地上的光。"""
-    for n, p, q, size, c, w in (('机后·红', (1.75, -1.8, 3.6), (-1.6, 4.6, 0.6), (0.5, 2.4), RED, 130), ('机后·青', (-1.75, -2.4, 3.6), (1.6, 4.4, 0.6), (0.5, 2.4), CYAN, 110)):
+    for n, p, q, size, c, w in (('机后·红', (1.75, -1.8, 3.6), (-1.6, 4.6, 0.6), (0.5, 2.4), RED, 55), ('机后·青', (-1.75, -2.4, 3.6), (1.6, 4.4, 0.6), (0.5, 2.4), CYAN, 42)):
         f, v = strike(ON); l = area(n, p, q, size, c, 0, 120, neon=False); keys(l.data, 'energy', f, [w * a for a in v])
+
+
+def arcs():
+    """合闸的瞬间：右墙的电箱、左边招牌的接线处跳火花，电弧的蓝白光一闪一闪。招牌补闪的那几帧再溅一次。"""
+    from fireworks import sparks
+    box, wire, far = (HALF - 0.26, 6.45, 1.55), (-HALF + 0.75, 8.9, 4.25), (HALF - 0.7, 11.5, 6.0)
+    sparks(((box, (-1.0, -0.35, 0.25), ON - 0.9, 9, 110, 6.5), (wire, (0.35, -0.3, -0.5), ON - 0.5, 12, 70, 3.8), (far, (-0.4, -0.2, -0.5), ON + 1.5, 10, 50, 3.5), (wire, (0.3, -0.3, -0.6), 205, 7, 45, 3.2), (box, (-0.9, -0.3, 0.1), 211, 6, 40, 4.0)))
+    for p, w, F, V in ((box, 22, (ON - 1, ON, ON + 1, ON + 2, ON + 3, ON + 4, ON + 5, ON + 7, ON + 8, 210, 211, 212, 213, 215), (0, 1, 0.3, 1.2, 0.8, 0.15, 0.7, 0.4, 0, 0, 0.6, 0.2, 0.4, 0)), (wire, 16, (ON, ON + 1, ON + 2, ON + 3, ON + 4, ON + 6, ON + 7, 204, 205, 206, 208), (0, 1, 0.4, 0.9, 0.2, 0.6, 0, 0, 0.7, 0.3, 0))):
+        l = bpy.data.lights.new('电弧', 'POINT'); l.color, l.shadow_soft_size, l.energy = (0.55, 0.76, 1.0), 0.05, 0; x = link(bpy.data.objects.new('电弧', l)); x.location = (p[0] - math.copysign(0.12, p[0]), p[1] - 0.12, p[2]); x.visible_glossy = False; keys(l, 'energy', F, [w * v for v in V], 0, 'CONSTANT')
 
 
 def ground():
@@ -103,9 +113,9 @@ def darkness():
             x.data = x.data.copy(); x.data.materials[0] = m.m; keys(x, 'color', dead, lv, 3)
     for n, p, q, size, w, sp in (('冷壁灯', (HALF - 0.45, 14.3, 3.30), (HALF - 2.6, 13.2, 0), (0.24, 0.24), 156, 145), ('冷壁灯背', (HALF - 0.45, 14.3, 3.30), (HALF - 1.0, 8.0, 1.0), (0.20, 0.20), 78, 150)):
         l = area(n, p, q, size, COLD, w, sp, neon=False); keys(l.data, 'energy', dead, [w * v for v in lv])
-    for n, p, q, size, c, w, sp in (('巷口冷光', (0.4, 60, 9), (0, 16, 0), (9, 12), (0.40, 0.57, 0.92), 26000, 100), ('天光', (0, 24, 27), (0, 23.9, 0), (4.0, 60), (0.36, 0.52, 0.9), 2900, 120), ('机后冷', (1.2, -5.5, 4.6), (-0.6, 6, 0), (1.6, 3.0), (0.42, 0.60, 0.95), 190, 120)):
+    for n, p, q, size, c, w, sp in (('巷口冷光', (0.4, 60, 9), (0, 16, 0), (9, 12), (0.40, 0.57, 0.92), 7000, 100), ('天光', (0, 24, 27), (0, 23.9, 0), (4.0, 60), (0.36, 0.52, 0.9), 2900, 120), ('机后冷', (1.2, -5.5, 4.6), (-0.6, 6, 0), (1.6, 3.0), (0.42, 0.60, 0.95), 190, 120)):
         l = area(n, p, q, size, c, w, sp, neon=False); keys(l.data, 'energy', (1, 186, 187, 192, 194), [w * v for v in (1, 1, 0.015, 0.015, 0.05)])
 
 
 def build():
-    rnd = random.Random(60); walls(rnd, '巷', HALF, START, MOUTH, lambda i: STOREYS, lambda y: lit(y - CAM_Y)); risers(rnd); props(rnd); ground(); signs(); behind(); darkness()
+    rnd = random.Random(60); walls(rnd, '巷', HALF, START, MOUTH, lambda i: STOREYS, lambda y: lit(y - CAM_Y)); risers(rnd); props(rnd); ground(); signs(); behind(); darkness(); arcs()
