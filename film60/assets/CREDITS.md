@@ -1,8 +1,8 @@
 # 素材署名
 
-由 `fetch.py --docs` 从 `manifest.json` 生成。CC BY 4.0 的模型必须署名，片尾或发布说明里要带上这份名单；改动过的（换材质、缩放、删件）也要写明“有修改”。
+由 `fetch.py --docs` 从 `manifest.json` 生成。CC BY 4.0 的模型必须署名，片尾或发布说明里要带上这份名单。所有模型都有修改（缩放、换材质、删件、补细节），也要一并写明。
 
-## CC BY 4.0（Sketchfab）
+## CC BY 4.0（作者发布在 Sketchfab，经 Objaverse 公开镜像下载）
 
 - [Hong Kong Taxi](https://sketchfab.com/3d-models/b4e5ecc01a6e41e9a383302e728c8535)，作者 Goedude
 - [Tesla 2018 Model 3](https://sketchfab.com/3d-models/5ef9b845aaf44203b6d04e2c677e444f)，作者 uchiha.321abc
@@ -17,6 +17,31 @@
 - [Hong Kong Pawn Shop Neon Sign](https://sketchfab.com/3d-models/f715f44d70664043980e0edd2fe50431)，作者 shadowlopy
 - [Neon](https://sketchfab.com/3d-models/07c12f2505864ea68f001e36baf67224)，作者 benjyu
 - [Asian Wet Market barbecue street food stall scan](https://sketchfab.com/3d-models/89ba4f01b0e048a7b60282c9c4f5a74a)，作者 albentan2012
+- [Bus](https://sketchfab.com/3d-models/cc159e95590b49999c6e08793eb0a76a)，作者 businessyuen
+- [Minibus](https://sketchfab.com/3d-models/23b3d2c733764a6d9917bc46cc88c822)，作者 businessyuen
+- [Lorry](https://sketchfab.com/3d-models/d338ba63c6434c5faa900ad3ad9228d5)，作者 businessyuen
+- [Lorry](https://sketchfab.com/3d-models/3fb4343374304f51ae190d2a3625a302)，作者 businessyuen
+- [Van](https://sketchfab.com/3d-models/1252b9010ccb4e6db9521931919ed44e)，作者 businessyuen
+- [Toyota Crown Super Deluxe Mild Hybrid](https://sketchfab.com/3d-models/6e357d856df44d98a615cac1d0c30b56)，作者 andrasfi1027
+- [LOW POLY - ASIAN TOWER BLOCK](https://sketchfab.com/3d-models/694adf5094fa41f99a245ed822293f47)，作者 Colin.Greenall
+- [Old Hong Kong Buildings](https://sketchfab.com/3d-models/64cc0ef924ca4650b0978f8945929510)，作者 kaine027
+- [Crates and boxes at the back of an Asian store](https://sketchfab.com/3d-models/26f01d69ac8c49b2a4c34e21b68c656f)，作者 albentan2012
+- [Hong Kong green Post](https://sketchfab.com/3d-models/46d91bc67c484c51a814859532664747)，作者 businessyuen
+- [Hong Kong Green Rubbish Bin](https://sketchfab.com/3d-models/d796d35aa96d411db94bb6b440f817a0)，作者 businessyuen
+- [Hong Kong Yellow Road Block](https://sketchfab.com/3d-models/e40eda28f201473f9123688612d3d7d8)，作者 businessyuen
+- [Water Barrier](https://sketchfab.com/3d-models/dd5339b837b54361be69069d53ac7506)，作者 businessyuen
+- [Hong Kong Traffic Cone](https://sketchfab.com/3d-models/03bd1398d4fb417dbd1119b8d2eba072)，作者 businessyuen
+- [Hong Kong Hydrant](https://sketchfab.com/3d-models/f7b77449fdef43c98828702a6673e6b0)，作者 businessyuen
+- [Bend Central Buliding 01](https://sketchfab.com/3d-models/26c9fadaf3134f2a8dc6d66093bae529)，作者 Leo.Leung
+- [Office building](https://sketchfab.com/3d-models/af9782245c134c21ae0c8df7f57077e6)，作者 vrcityphoto
+- [Office building 2](https://sketchfab.com/3d-models/1bed6986113d4a2f86d9ded3a61c78e7)，作者 vrcityphoto
+- [Skyscraper Tower](https://sketchfab.com/3d-models/8c141fda071f4f6a927f4d7047f48ec7)，作者 VertaScan
+- [Hong Kong](https://sketchfab.com/3d-models/3cbb83e856494975bfac5733d4950a4f)，作者 jack.simmons；按材质名判断由 BlenderGIS 生成，建筑轮廓应取自 © OpenStreetMap contributors（ODbL）
+- [junk](https://sketchfab.com/3d-models/9439705696e043fd88d08085783c91db)，作者 fan3d
+- [Ferris Wheel](https://sketchfab.com/3d-models/217ecd30faa54f20b03d8f0ad9ece9ee)，作者 KaitlynAndrus
+
+## CC BY 4.0（Sketchfab 原选模型，只在用上时署名）
+
 - [Hong Kong KMB Bus Game Ready](https://sketchfab.com/3d-models/1e0d21d8fb1d426c80f65e11c11abdd7)，作者 softmind
 - [junk](https://sketchfab.com/3d-models/7350d87350ab41f2be0d0640d2030518)，作者 NorbertNagy
 - [Two+ International+ Finance+ Centre](https://sketchfab.com/3d-models/f50f43346aea4c71805d0010c47e753e)，作者 Void.com
@@ -28,6 +53,10 @@
 - [Isuzu Elf series](https://sketchfab.com/3d-models/070bc8b65a224ca89a03bb6d67e22edc)，作者 Romanov13
 - [HK Observation Wheel I346921623802063A0](https://sketchfab.com/3d-models/0ef98511f888410ab4d46f4ed4c32a91)，作者 patrick.young
 - [Toyota Crown Comfort (Hong Kong taxi)](https://sketchfab.com/3d-models/a8f3ad22901643809ca72450ac3cc5f6)，作者 hpgod_3dhub14
+
+## 香港政府三维建筑（只在用上时署名）
+
+建筑模型来自香港特别行政区政府地政总署，知识产权归政府所有。
 
 ## CC0（Poly Haven，无需署名）
 

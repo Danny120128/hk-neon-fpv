@@ -3,7 +3,7 @@
 
   python film60/assets/sheet.py --out 总览.jpg            全部模型
   python film60/assets/sheet.py --out 总览.jpg --only a,b  指定模型
-新放进 manual/ 的模型先跑 fetch.py，再用这个脚本验收。
+先跑 fetch.py 和 prep.py，再用这个脚本验收。
 """
 import argparse, contextlib, io, json, math, os, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -14,7 +14,7 @@ W, H = 400, 300
 
 def find(mid):
     d = HERE / 'cache' / 'models' / mid
-    for pat in ('**/*.glb', '**/*.gltf', '**/*.fbx'):
+    for pat in ('ready.glb', '**/*.glb', '**/*.gltf', '**/*.fbx'):  # prep.py 处理过的优先
         for p in sorted(d.glob(pat)):
             return p
 
@@ -23,6 +23,7 @@ def worker(ids, tmp, threads):
     import bpy
     from mathutils import Vector
     scale = {m['id']: m.get('scale', 1) for m in json.loads((HERE / 'manifest.json').read_text('utf-8'))['models']}
+    scale = {k: v if isinstance(v, list) else [v] * 3 for k, v in scale.items()}
     for mid in ids:
         p = find(mid)
         if not p:
@@ -38,7 +39,7 @@ def worker(ids, tmp, threads):
         lo, hi = (Vector(f(q[i] for q in pts) for i in range(3)) for f in (min, max))
         dim, mid_ = hi - lo, (hi + lo) / 2
         r = max(dim.length / 2, 1e-4)
-        info = {'id': mid, 'dim': [round(v * scale[mid], 3) for v in dim], 'tris': sum(len(o.data.loop_triangles) or sum(len(f.vertices) - 2 for f in o.data.polygons) for o in ms),
+        info = {'id': mid, 'dim': [round(v * k, 3) for v, k in zip(dim, scale[mid])], 'tris': sum(len(o.data.loop_triangles) or sum(len(f.vertices) - 2 for f in o.data.polygons) for o in ms),
                 'objs': len(ms), 'mats': len({m.name for o in ms for m in o.data.materials if m}), 'tex': len([i for i in bpy.data.images if i.source == 'FILE']),
                 'miss': [i.name for i in bpy.data.images if i.source == 'FILE' and not i.packed_file and not os.path.exists(bpy.path.abspath(i.filepath))]}
         cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam')); s.collection.objects.link(cam); s.camera = cam
@@ -65,9 +66,13 @@ def main():
     a.add_argument('--out', required=True); a.add_argument('--only'); a.add_argument('--worker'); a.add_argument('--tmp'); a.add_argument('--jobs', type=int, default=2)
     o = a.parse_args()
     cores = os.cpu_count() or 4
-    if o.worker:
+    if o.worker is not None:
         return worker(o.worker.split(','), o.tmp, max(1, cores // o.jobs))
-    ids = [m['id'] for m in json.loads((HERE / 'manifest.json').read_text('utf-8'))['models'] if (not o.only or m['id'] in o.only.split(',')) and find(m['id'])]
+    want = [m['id'] for m in json.loads((HERE / 'manifest.json').read_text('utf-8'))['models'] if not o.only or m['id'] in o.only.split(',')]
+    ids = [i for i in want if find(i)]
+    if not ids:
+        print('没有可导入的模型：先跑 fetch.py，或检查 --only 的名字'); return 1
+    o.jobs = min(o.jobs, len(ids))
     with tempfile.TemporaryDirectory() as tmp:
         ps = [subprocess.Popen([sys.executable, __file__, '--out', o.out, '--worker', ','.join(ids[k::o.jobs]), '--tmp', tmp, '--jobs', str(o.jobs)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) for k in range(o.jobs)]
         errs = [p.communicate()[1] for p in ps]
