@@ -39,7 +39,7 @@
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 ```
 
-拉仓库（第一行是 AutoDL 的学术加速，只在拉 GitHub 时用；合并进 `main` 之后去掉 `-b` 那一段）：
+拉仓库（开头的 `source` 是 AutoDL 的学术加速，只在拉 GitHub 时用，拉完就关掉；合并进 `main` 之后去掉 `-b` 那一段）：
 
 ```bash
 source /etc/network_turbo; cd /root/autodl-tmp && git clone --depth 1 -b claude/wizardly-bohr-z583js https://github.com/Danny120128/hk-neon-fpv.git; unset http_proxy https_proxy
