@@ -51,12 +51,21 @@ def led(name, c, k, pitch=0.018):
     return m.m
 
 
+def headlamp(name):
+    """大灯：亮芯、带圈纹的灯碗、镀铬外圈。离灯心多远由 lens() 写在网格上；圆灯外圈以外是黑灯座。"""
+    m = Mat(name); M = m.math; x, y, disc = m.split(m.n('ShaderNodeAttribute', {'attribute_name': '灯面'}).outputs['Vector']); r = M('SQRT', M('ADD', M('MULTIPLY', x, x), M('MULTIPLY', y, y))); core = M('POWER', m.ramp(r, 0.66, 0.0), 2.0)
+    e = m.n('ShaderNodeEmission', Color=m.mix(core, (1, .78, .50, 1), (1, .95, .88, 1)), Strength=M('ADD', M('MULTIPLY', M('ADD', 1.0, M('MULTIPLY', M('COSINE', M('MULTIPLY', r, 40.0)), 0.35)), 1.3), M('MULTIPLY', core, 30.0)))
+    ring = M('MULTIPLY', m.ramp(r, 0.79, 0.80), m.ramp(r, 0.87, 0.86)); hold = m.n('ShaderNodeBsdfPrincipled', Base_Color=m.mix(ring, (.012, .012, .013, 1), (.7, .7, .7, 1)), Roughness=0.2, Metallic=ring)
+    m.set(m.out, 'Surface', m.n('ShaderNodeMixShader', **{'0': M('MULTIPLY', disc, m.ramp(r, 0.785, 0.80)), '1': e.outputs[0], '2': hold.outputs[0]}).outputs[0]); m.m.cycles.emission_sampling = 'NONE'
+    return m.m
+
+
 MAKE = {
     '黑胶件': lambda n: solid(n, (.012, .012, .013), .28), '轮胎': lambda n: solid(n, (.012, .012, .012), .75), '铝': lambda n: solid(n, (.55, .56, .58), .3, 1.0), '镜面': lambda n: solid(n, (.7, .7, .7), .03, 1.0),
     '玻璃': window, '线路屏': lambda n: solid(n, (.004, .004, .005), .35), '暗玻璃': lambda n: solid(n, (.004, .005, .006), .03), '木板': lambda n: solid(n, (.16, .11, .06), .6), '内饰': lambda n: solid(n, (.52, .50, .44), .55), '座椅': lambda n: solid(n, (.05, .035, .16), .6), '扶手': lambda n: solid(n, (.8, .55, .03), .3),
     '白牌': lambda n: solid(n, (.62, .62, .60), .4), '黄牌': lambda n: solid(n, (.70, .46, .02), .4), '黑字': lambda n: solid(n, (.01, .01, .01), .4), '红字': lambda n: solid(n, (.42, .01, .01), .4),
     '九巴红': lambda n: paint(n, (.40, .006, .008)), '深红': lambda n: paint(n, (.12, .003, .004)), '红漆': lambda n: paint(n, (.34, .010, .008)), '绿漆': lambda n: paint(n, (.006, .20, .045)), '米漆': lambda n: paint(n, (.62, .50, .36)), '白漆': lambda n: paint(n, (.58, .58, .56)), '银漆': lambda n: paint(n, (.42, .43, .45), .6),
-    '白灯': lambda n: lamp_glass(n, (1, .93, .82), 5), '尾灯': lambda n: lamp_glass(n, (1, .02, .01), 5), '转向灯': lambda n: lamp_glass(n, (1, .35, .02), 2), '灯管': lambda n: lamp_glass(n, (1, .97, .90), 7), '顶牌': lambda n: lamp_glass(n, (1, .96, .86), 6), '路线字': lambda n: led(n, (1, .42, .03), 26),
+    '白灯': headlamp, '尾灯': lambda n: lamp_glass(n, (1, .02, .01), 5), '转向灯': lambda n: lamp_glass(n, (1, .35, .02), 2), '灯管': lambda n: lamp_glass(n, (1, .97, .90), 7), '顶牌': lambda n: lamp_glass(n, (1, .96, .86), 6), '路线字': lambda n: led(n, (1, .42, .03), 26),
 }
 made = {}
 
@@ -119,6 +128,32 @@ def round_wheels(bm):
     bm.verts.layers.float.remove(r)
 
 
+def lens(me, slot):
+    """给每一片大灯写上灯面坐标：灯心为 0、边缘为 1。五到八边形的灯其实是圆灯，第三个分量记 1。"""
+    a = me.attributes.new('灯面', 'FLOAT_VECTOR', 'CORNER').data; F, left, at = me.polygons, {f.index for f in me.polygons if f.material_index == slot}, {}
+    for i in left:
+        for v in F[i].vertices:
+            at.setdefault(v, []).append(i)
+    while left:
+        st, g = [left.pop()], []
+        while st:
+            i = st.pop(); g.append(i)
+            for j in {j for v in F[i].vertices for j in at[v]} & left:
+                if F[i].normal.dot(F[j].normal) > 0.8:
+                    left.remove(j); st.append(j)
+        n = sum((F[i].normal * F[i].area for i in g), Vector()).normalized(); L = [l for i in g for l in F[i].loop_indices]
+        if abs(n.z) > 0.9:
+            for l in L:
+                a[l].vector = (1, 1, 0)
+            continue
+        u = Vector((0, 0, 1)).cross(n).normalized(); w = n.cross(u); P = [me.vertices[me.loops[l].vertex_index].co for l in L]; mid = lambda k: (min(p.dot(k) for p in P) + max(p.dot(k) for p in P)) / 2; half = lambda k: max((max(p.dot(k) for p in P) - min(p.dot(k) for p in P)) / 2, 1e-4)
+        cu, cw, ru, rw = mid(u), mid(w), half(u), half(w); disc = 0.8 < ru / rw < 1.25 and 5 <= len({me.loops[l].vertex_index for l in L}) <= 9
+        if disc:
+            ru = rw = max(math.hypot(p.dot(u) - cu, p.dot(w) - cw) for p in P)
+        for l, p in zip(L, P):
+            a[l].vector = ((p.dot(u) - cu) / ru, (p.dot(w) - cw) / rw, disc)
+
+
 def carve(mid, bevel=0.012):
     """整辆车合成一个网格并分好材质，返回 (物体, {材质名: [(法线, 顶点), …]})。"""
     K, L, pick = SCALE[mid], lib(mid)['*'], picker(mid)
@@ -142,6 +177,8 @@ def carve(mid, bevel=0.012):
     me = bpy.data.meshes.new(mid); whole.to_mesh(me); whole.free()
     for n in names:
         me.materials.append(mat(n))
+    if '白灯' in names:
+        lens(me, names.index('白灯'))
     me.shade_smooth(); me.set_sharp_from_angle(angle=math.radians(32)); ob = link(bpy.data.objects.new(mid, me))
     b = ob.modifiers.new('倒角', 'BEVEL'); b.width, b.segments, b.limit_method, b.angle_limit, b.harden_normals = bevel, 2, 'ANGLE', math.radians(32), True
     return ob, box

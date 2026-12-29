@@ -9,10 +9,11 @@ MODE=${1:-blender}
 [ -d /root/autodl-tmp ] && DEF=/root/autodl-tmp/film60 || DEF=/opt/film60
 DIR=${FILM60_HOME:-$DEF}; mkdir -p "$DIR/dl"
 
-# 无界面也要的几个系统库；缺了才装
-LIBS='libX11.so.6:libx11-6 libXext.so.6:libxext6 libXfixes.so.3:libxfixes3 libXi.so.6:libxi6 libXrender.so.1:libxrender1 libxkbcommon.so.0:libxkbcommon0 libSM.so.6:libsm6 libICE.so.6:libice6 libGL.so.1:libgl1'
+# 无界面也要的几个系统库和工具；缺了才装
+LIBS='libX11.so.6:libx11-6 libXext.so.6:libxext6 libXfixes.so.3:libxfixes3 libXi.so.6:libxi6 libXrender.so.1:libxrender1 libxkbcommon.so.0:libxkbcommon0 libSM.so.6:libsm6 libICE.so.6:libice6 libGL.so.1:libgl1 libEGL.so.1:libegl1'
 need=(); have=$(ldconfig -p)
 for x in $LIBS; do grep -q "${x%%:*}" <<<"$have" || need+=("${x##*:}"); done
+for x in curl:curl xz:xz-utils; do command -v "${x%%:*}" >/dev/null || need+=("${x##*:}" ca-certificates); done
 [ -f /usr/share/fonts/truetype/wqy/wqy-zenhei.ttc ] || need+=(fonts-wqy-zenhei)  # 巴士路线牌、铺头灯箱的中文字，搭场景时要用
 if [ ${#need[@]} -gt 0 ]; then
   echo "补系统库：${need[*]}"; apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${need[@]}"
@@ -37,5 +38,6 @@ else
   fi
   RUN=("$B/blender" -b --factory-startup --python-exit-code 1 --python "$HERE/check_env.py" --)
 fi
+QUIET='^EGL Error|WARNING (CUEW|Unable to initialize a Vulkan)|render +\| Saved'  # 没有图形接口时的例行提示，不影响渲染
 echo "已装到 $DIR，开始自检"
-"${RUN[@]}" --out "$DIR/check" "${@:2}"
+"${RUN[@]}" --out "$DIR/check" "${@:2}" 2>&1 | grep -vE "$QUIET"

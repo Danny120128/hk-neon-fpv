@@ -12,7 +12,7 @@ Sketchfab 的 11 个原选模型是可选升级，按顺序找：manual/ → 仓
 国内机器可以设 HF_ENDPOINT=https://hf-mirror.com。
 校验：每个文件的 sha256 记在 lock.json，换机器再下载时必须一致。
 """
-import argparse, concurrent.futures as cf, functools, hashlib, json, os, re, shutil, sys, threading, time, urllib.error, urllib.request, zipfile
+import argparse, concurrent.futures as cf, functools, hashlib, json, os, re, shutil, ssl, sys, threading, time, urllib.error, urllib.request, zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -25,10 +25,24 @@ lock = json.loads(LOCK.read_text('utf-8')) if LOCK.exists() else {}
 guard = threading.Lock()
 
 
+def roots():
+    """Blender 自带的 Python 不知道系统的根证书在哪，不指给它就连不上任何 https；系统没有就用它自带的 certifi。"""
+    v = ssl.get_default_verify_paths(); p = '/etc/ssl/certs/ca-certificates.crt'
+    if v.cafile or v.capath:
+        return None
+    if os.path.exists(p):
+        return p
+    import certifi
+    return certifi.where()
+
+
+TLS = ssl.create_default_context(cafile=roots())
+
+
 def request(url, headers=None):
     for k in range(4):
         try:
-            return urllib.request.urlopen(urllib.request.Request(url, headers={**UA, **(headers or {})}), timeout=60)
+            return urllib.request.urlopen(urllib.request.Request(url, headers={**UA, **(headers or {})}), timeout=60, context=TLS)
         except urllib.error.HTTPError as e:
             if e.code < 500 and e.code != 429 or k == 3:
                 raise

@@ -173,13 +173,24 @@ def drive(root, x, y480, v, rz, first=379, last=735):
     root.matrix_world = at(x, y480, rz); keys(root, 'location', (first, last), [y480 + v * (f - 480) / 24 for f in (first, last)], 1)
 
 
+MOVING = (  # 行驶中的车：车种, 横向位置（右侧是对面来车）, 第 480 帧在街上的位置, 速度（米/秒，负数是迎面开来）
+    ('巴士', 2.55, BUS_Y, -BUS_V), ('的士', 2.55, 118, -5.5), ('小巴', 2.6, 104.5, -BUS_V), ('货车', 2.6, 134, -5),
+    ('的士', -2.35, 97, 3.0), ('小巴', -2.4, 118, 3.4), ('巴士', -2.45, 142, 3.8), ('的士', 2.5, 158, -6), ('巴士', 2.6, 182, -5.0), ('的士', -2.35, 170, 4.4), ('的士', 2.5, 214, -6))
+PARKED = (('客货车', -3.95, 71.5, 180), ('的士', -4.0, 104, 180), ('客货车', 4.0, 52, 0), ('货车', -3.9, 47, 180))
+
+
 def traffic():
-    """迎面：巴士领头，后面小巴、的士、货车；同向：的士、第二辆巴士；路边停着客货车。"""
-    b = bus(at(2.55, BUS_Y)); drive(b, 2.55, BUS_Y, -BUS_V, 0)
-    t = taxi(at(0, 0)); m = minibus(at(0, 0)); l = lorry(at(0, 0)); w = van(at(0, 0))
-    drive(t, 2.55, 118, -5.5, 0); drive(m, 2.6, 104.5, -BUS_V, 0); drive(l, 2.6, 134, -5, 0)
-    drive(clone(t, at(0, 0)), -2.35, 97, 3.0, 180); drive(clone(m, at(0, 0)), -2.4, 118, 3.4, 180); drive(clone(b, at(0, 0)), -2.45, 142, 3.8, 180); drive(clone(t, at(0, 0)), 2.5, 158, -6, 0); drive(clone(b, at(0, 0)), 2.6, 182, -5.0, 0); drive(clone(t, at(0, 0)), -2.35, 170, 4.4, 180); drive(clone(t, at(0, 0)), 2.5, 214, -6, 0)
-    w.matrix_world = at(-3.95, 71.5, 180); clone(t, at(-4.0, 104, 180)); clone(w, at(4.0, 52, 0)); clone(l, at(-3.9, 47, 180))
+    """迎面：巴士领头，后面小巴、的士、货车；同向：的士、第二辆巴士；路边停着客货车。每种车只搭一次，其余复制。"""
+    make, first = {'巴士': bus, '的士': taxi, '小巴': minibus, '货车': lorry, '客货车': van}, {}
+
+    def car(kind, M):
+        if kind in first:
+            return clone(first[kind], M)
+        first[kind] = make[kind](M); return first[kind]
+    for kind, x, y, v in MOVING:
+        drive(car(kind, at(x, y)), x, y, v, 0 if v < 0 else 180)
+    for kind, x, y, rz in PARKED:
+        car(kind, at(x, y, rz))
 
 
 def build():

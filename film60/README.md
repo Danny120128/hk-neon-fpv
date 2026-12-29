@@ -3,9 +3,9 @@
 60 秒，24 fps，1440 帧。Blender 5.3.1 + Cycles，画面从近黑到突然通电，再到街道、中环、维港烟花。
 与仓库里原来的 15 秒 WebGL 片无关，代码和素材都在 `film60/` 里。
 
-## 五张关键帧（阶段三第一轮，等审核）
+## 五张关键帧（已全部批准）
 
-1280×720，Cycles CPU 32 采样 + 降噪，同一个场景、同一条镜头路径。第 480、900、1280 帧换了三栋地标后重出；第 120、196 帧看不到城市，不受影响，沿用阶段二的图。
+1280×720，Cycles CPU 32 采样 + 降噪，同一个场景、同一条镜头路径。
 
 | 幕 | 帧 | 画面 |
 | --- | --- | --- |
@@ -23,49 +23,87 @@
 | --- | --- | --- |
 | 一 | 装环境、试渲、定资产方案 | 已完成 |
 | 二 | 5 幕场景、通电动画、变速机位，出 5 张关键帧 | 已完成 |
-| 三 | 按反馈逐张改到定版 | 第一轮：长江集团中心、会展中心、中环广场换成政府图幅的几何，等审核 |
-| 四 | 打包贴图、AutoDL 一键渲染脚本、音效踩点表 | 未开始 |
-
-5 张关键帧全部批准之前，不渲染 1440 帧。
+| 三 | 按反馈逐张改到定版 | 已完成，5 张关键帧全部批准 |
+| 四 | 打包贴图、AutoDL 一键渲染脚本、音效踩点表 | 已完成；4K 全片在 AutoDL 上渲 |
 
 ## 分工
 
 - **构建机（4 核 CPU，无显卡）**：写脚本、搭场景、出 720p 32 采样预览、导出打包好贴图的 `.blend`。关键帧每张 2 到 10 分钟（两张并行、各用 2 线程），每个进程约占 5 GB 内存。
 - **AutoDL（RTX PRO 6000）**：用同一版本的 Blender，切到 Cycles GPU（OptiX）出 4K 全片。
 
-## 用法
+## 在 AutoDL 上出 4K 全片
+
+开机前先看机器的驱动版本，要 575 或更新（Blender 5.3 的 OptiX 要求；容器里升级不了）：
 
 ```bash
-bash film60/env/install.sh          # 官方压缩包，装完自检；AutoDL 用这个
-bash film60/env/install.sh bpy      # 构建机：pip 版 bpy，同一次构建
+nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+```
+
+拉仓库（第一行是 AutoDL 的学术加速，只在拉 GitHub 时用；合并进 `main` 之后去掉 `-b` 那一段）：
+
+```bash
+source /etc/network_turbo; cd /root/autodl-tmp && git clone --depth 1 -b claude/wizardly-bohr-z583js https://github.com/Danny120128/hk-neon-fpv.git; unset http_proxy https_proxy
+```
+
+先出一条 720p 动态小样，看运镜和节奏：
+
+```bash
+bash /root/autodl-tmp/hk-neon-fpv/film60/render/render_autodl.sh draft
+```
+
+满意后跑一条龙，出 4K 全片：
+
+```bash
+bash /root/autodl-tmp/hk-neon-fpv/film60/render/render_autodl.sh
+```
+
+看进度和剩余时间：
+
+```bash
+bash /root/autodl-tmp/hk-neon-fpv/film60/render/render_autodl.sh status
+```
+
+混好音之后，把声音合进去（不用重渲）：
+
+```bash
+AUDIO=/root/autodl-tmp/混音.wav bash /root/autodl-tmp/hk-neon-fpv/film60/render/render_autodl.sh encode
+```
+
+一条龙依次做：装 Blender 5.3.1（国内镜像，校验 sha256）→ 显卡自检（和 CPU 结果比对）→ 备好 `film60.blend` → 用成片设置试渲 5 张关键帧，报出耗时和磁盘估算 → 转到后台渲 1440 帧 → 合成 MP4。
+每一步都能重跑：断线、关机、崩溃之后再执行同一条命令，已经渲好的帧不会重来，没写完整的帧会重渲。换了采样或分辨率又指向同一个目录时，脚本会拒绝，免得两种画质混在一起。
+
+- **工程文件**：`film60.blend` 有 446 MB，超过 GitHub 每个文件 100 MB 的上限，不能进仓库。脚本按这个顺序找：`film60/out/film60.blend` → 仓库的 Release（标签 `film60-v1`）→ 用仓库里的脚本和素材重新搭（要下载约 1.1 GB）。重新搭的和打包好的逐个物体对过：位置、数量、灯光都相同，只有四栋楼和一组路面的网格顶点数差不到万分之二，画面看不出区别。
+- **输出**：在 `/root/autodl-tmp/film60-out/`。`final/看图/` 是 5 张试渲图；成片有两条，`film60_2160p_HEVC10.mp4`（10 位，收藏和上传用）和 `film60_2160p_H264.mp4`（8 位，兼容性最好）。
+- **磁盘**：4K 帧每张 17 到 26 MB（第 480 帧 26 MB，第 900、1280 帧 18 MB），全片约 31 GB；加上 MP4、Blender 和素材，总共约 38 GB，AutoDL 默认的 50 GB 数据盘装得下。试渲之后脚本会按实际大小再算一次，不够就停下来提醒。帧是 16 位 PNG，有效 10 位，和 HEVC 成片一样；想再小一大半用 `BITS=8`。
+- **采样**：默认 `SAMPLES=128 NOISE=0.01`，镜头慢的三段（第 1–300、470–515、1290–1440 帧）自动加倍到 256，因为画面越稳，噪点闪动越显眼。同一处画面用两个随机种子各渲一次、按 8×8 像素取平均再比，相差（满分 255）：第 120 帧湿地 64 采样 2.3、128 采样 2.1、256 采样 1.8；第 1345 帧烟花 1.4、0.9、0.7。想更干净就用 `SAMPLES=256 NOISE=0.005`。
+- **省钱**：命令前面加 `SHUTDOWN=1`，后台渲完或中途出错都会自动关机：`SHUTDOWN=1 bash /root/autodl-tmp/hk-neon-fpv/film60/render/render_autodl.sh`。用 `stop` 停下的不会关机。
+- 全部开关写在 `render/render_autodl.sh` 开头。
+
+## 音效踩点表
+
+[render/sfx.csv](render/sfx.csv)，143 条，可以直接用 Excel 或 Numbers 打开。每条有开始、命中、结束三个帧号和对应的时间码（分:秒:帧，24 fps，第 1 帧是 00:00:00），另有电平、左右声像、画面依据和声音建议。
+
+- 分四大类：电闸合闸、低音下潜、风切呼啸、烟花闷响；另有车辆和环境两类打底。“主次”一栏标“主”的先做，“次”的是细节。
+- 电平以第 193 帧总闸合上那一下为 0 dB，其余是相对值，当起点用。
+- 烟花给了两个帧号：“命中帧”是画面炸开，“按声速传到的帧”是真实世界里声音走到镜头的时刻，晚 1 到 2.4 秒。想要爽就对画面，想要真就用后者；建议近的对画面，远的往后挪。
+- 帧号都是从场景数据算的（运镜速度、通电曲线、车和招牌的位置、烟花弹单）。改了场景就重跑一次 `sfx.py`。
+
+## 重新搭场景（构建机）
+
+```bash
+bash film60/env/install.sh bpy      # pip 版 bpy，与官方 Blender 是同一次构建
 python3 film60/assets/fetch.py      # 下载素材（约 1.1 GB），校验 sha256
-/opt/film60/venv/bin/python film60/assets/prep.py   # 中环几栋楼扳直、城市图拆成楼和路，约 25 秒
+/opt/film60/venv/bin/python film60/assets/prep.py              # 中环几栋楼扳直、城市图拆成楼和路，约 25 秒
+/opt/film60/venv/bin/python film60/scene/build.py --pack       # 约一分钟，生成 film60/out/film60.blend，贴图和字体都打包在里面
+/opt/film60/venv/bin/python film60/render/stills.py            # 五张关键帧，写进 film60/previews/
+/opt/film60/venv/bin/python film60/scene/clearance.py          # 穿模检查：逐帧量镜头到最近物体的距离
+/opt/film60/venv/bin/python film60/render/sfx.py               # 音效踩点表
 ```
 
 国金一、二期、环球贸易广场、长江集团中心、会展中心、中环广场和周边街区的几何取自政府三维地图（5 张图幅，524 栋楼），已经入库（`assets/gov/`），不用再下载；来源和加图幅的做法见 [assets/MANUAL.md](assets/MANUAL.md)。
 
-搭场景、出图、检查（构建机）：
-
-```bash
-/opt/film60/venv/bin/python film60/scene/build.py --pack       # 约一分钟，生成 film60/out/film60.blend，贴图和字体都打包在里面
-/opt/film60/venv/bin/python film60/render/stills.py            # 五张关键帧，写进 film60/previews/
-/opt/film60/venv/bin/python film60/scene/clearance.py          # 穿模检查：逐帧量镜头到最近物体的距离
-```
-
 `stills.py` 也能抽查别的帧，例如 `--frames 1:1440:60 --res 480x270 --samples 6`；一次最多 120 帧，不会误渲整片。
-没有 pip 版 bpy 的机器（例如 AutoDL）用官方 Blender 跑同样的脚本，两种都试过，搭出来的场景一致：
-
-```bash
-B=/root/autodl-tmp/film60/blender-5.3.1-linux-x64/blender   # AutoDL 的安装位置；其他机器是 /opt/film60/…
-$B -b --factory-startup --python film60/assets/prep.py
-$B -b --factory-startup --python film60/scene/build.py -- --pack
-```
-
-AutoDL 上先跑一次显卡自检，确认 OptiX 能用，再传大文件：
-
-```bash
-bash film60/env/install.sh blender --gpu
-```
+没有 pip 版 bpy 的机器用官方 Blender 跑同样的脚本：`blender -b --factory-startup --python film60/scene/build.py -- --pack`。两种都试过，搭出来的场景一致。
 
 重出阶段一的试渲图：
 
@@ -88,10 +126,11 @@ film60/
   scene/      build 组装并导出 .blend · timeline 分幕与帧号 · camera 变速机位 · look 曝光峰值、辉光、雾、淡出 · clearance 穿模检查
               alley 窄巷与通电 · street 旧街与车流 · cars 车辆 · facade 旧楼立面 · rooms 亮灯的窗 · neon、signs 招牌
               city 中环、维港、低云 · fireworks 烟花与电火花 · weather 雨 · world 世界坐标与地标位置 · kit 共用零件
-  render/     stills.py 出 5 张关键帧 ·（阶段四）render_autodl.sh 出 4K 全片 · sfx.csv 音效踩点表
+  render/     render_autodl.sh AutoDL 一键出 4K 全片 · frames.py 逐帧渲染、可续 · progress.py 进度与估时 · film60.sha256 工程校验值
+              stills.py 出 5 张关键帧 · sfx.py 从场景数据算踩点 · sfx.csv 音效踩点表
 ```
 
-`.blend` 由 `scene/build.py` 从脚本和素材生成，不手工改。打包后 446 MB，超过 GitHub 每个文件 100 MB 的上限，所以不入库：交付时放 Releases，或者在 AutoDL 上用脚本重新生成。
+`.blend` 由 `scene/build.py` 从脚本和素材生成，不手工改。
 
 ## 版本锁
 
@@ -101,8 +140,9 @@ film60/
 
 - **图幅以外的楼是简单方块**：来自城市图 `harbour_map`，只有平面轮廓和高度，放在远处和夜里。图幅范围里也有两栋高楼（约 122 米和 201 米）没有收录，同样是方块。
 - **夜间立面是配的**：图幅只给几何。窗、灯饰和泛光按真楼夜景的样子写成材质，不是照片。
-- **显卡驱动**：Blender 5.3 的 OptiX 要求 NVIDIA 驱动 575 或更新。AutoDL 是容器，驱动由宿主机决定，自己升级不了，所以租机器前要先看驱动版本。
-- **没有在显卡上跑过**：构建机没有显卡，`--gpu` 那部分只写好了，没有实测。
+- **没有在显卡上跑过**：构建机没有显卡，OptiX 渲染、显卡降噪和 AutoDL 的镜像都没有实测；其余步骤（安装、下素材、重新搭、试渲、后台渲、停下再续、合成、自动关机）用 CPU 在干净的 Ubuntu 22.04 里跑通过。
+- **容器可能没挂 OptiX 的库**：有的容器只挂 CUDA 的库。脚本发现缺了，会从 NVIDIA 官网下载同一版驱动包，只取出那几个库放在自己的目录里，不安装驱动。
+- **噪点会不会闪**：只按单张画面和两个随机种子的差值估过，没有连续渲过 4K。先看 720p 小样和 5 张 4K 试渲图，不满意就加大 `SAMPLES`。
 
 ## 素材与授权
 

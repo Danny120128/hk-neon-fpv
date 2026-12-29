@@ -3,18 +3,19 @@
 
   python film60/env/check_env.py --out DIR
   blender -b --factory-startup --python film60/env/check_env.py -- --out DIR
-  加 --gpu：要求 OptiX 可用，并与 CPU 结果比对（AutoDL 上先跑这个，再传大文件）
+  加 --gpu [OPTIX|CUDA]：要求显卡能用（默认 OPTIX），并与 CPU 结果比对（AutoDL 上先跑这个，再传大文件）
 
 小场景只为自检：雾里一根灯管照着湿地面，断电、通电各渲一张。
 """
-import argparse, json, math, re, shutil, subprocess, sys, time
+import argparse, json, math, re, shutil, subprocess, sys, time, warnings
 from pathlib import Path
 import bpy
 import numpy as np
 
+warnings.filterwarnings('ignore', category=DeprecationWarning)  # 5.3 里照用没问题，提示会把结果淹没
 HERE = Path(__file__).resolve().parent
 LOCK = dict(l.split('=', 1) for l in (HERE / 'VERSION').read_text('utf-8').splitlines() if '=' in l and l[0] != '#')
-a = argparse.ArgumentParser(); a.add_argument('--out', required=True); a.add_argument('--gpu', action='store_true')
+a = argparse.ArgumentParser(); a.add_argument('--out', required=True); a.add_argument('--gpu', nargs='?', const='OPTIX', choices=('OPTIX', 'CUDA'))
 o = a.parse_args(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:])
 out = Path(o.out).resolve(); out.mkdir(parents=True, exist_ok=True)
 res = []
@@ -104,10 +105,11 @@ for k in ('OPTIX', 'CUDA'):
 if o.gpu:
     smi = shutil.which('nvidia-smi') and subprocess.run(['nvidia-smi', '--query-gpu=name,driver_version,memory.total', '--format=csv,noheader'], capture_output=True, text=True).stdout.strip()
     v = re.search(r',\s*(\d+)\.', smi or ''); print(f'  · nvidia-smi：{smi or "没有"}')
-    check('显卡驱动 ≥ 575（Blender 5.3 的 OptiX 要求）', v and int(v[1]) >= 575)
-    ok = bool(devices('OPTIX')); check('OptiX 可用', ok, '' if ok else '多半是驱动太旧，或容器没挂载 libnvoptix.so.1')
+    if o.gpu == 'OPTIX':
+        check('显卡驱动 ≥ 575（Blender 5.3 的 OptiX 要求）', v and int(v[1]) >= 575)
+    ok = bool(devices(o.gpu)); check(f'{o.gpu} 可用', ok, '' if ok else '多半是驱动太旧，或容器没挂载 libnvoptix.so.1')
     if ok:
-        C.device = 'GPU'; shot('gpu'); gpu, sec = shot('gpu')  # 第一次含编译内核，第二次才是真实速度
+        C.device, C.denoising_use_gpu = 'GPU', True; shot('gpu'); gpu, sec = shot('gpu')  # 第一次含编译内核，第二次才是真实速度
         d = float(np.abs(gpu - on).mean()); check('GPU 与 CPU 画面一致', d < 3, f'平均差 {d:.2f}／255，{sec:.1f} 秒')
 print(f'{sum(res)} / {len(res)} 项通过；图片在 {out}')
 (out / 'check.json').write_text(json.dumps({'blender': bpy.app.version_string, 'build': bpy.app.build_hash.decode(), 'pass': sum(res), 'total': len(res)}))
