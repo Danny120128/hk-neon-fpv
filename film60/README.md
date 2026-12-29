@@ -69,6 +69,12 @@ bash /root/autodl-tmp/hk-neon-fpv/film60/render/render_autodl.sh status
 AUDIO=/root/autodl-tmp/混音.wav bash /root/autodl-tmp/hk-neon-fpv/film60/render/render_autodl.sh encode
 ```
 
+还没有混音的话，先用脚本按踩点表合成一条，再用上面那条命令合进去（约半分钟，需要 numpy）：
+
+```bash
+python3 /root/autodl-tmp/hk-neon-fpv/film60/render/sound.py /root/autodl-tmp/混音.wav
+```
+
 一条龙依次做：装 Blender 5.3.1（国内镜像，校验 sha256）→ 显卡自检（和 CPU 结果比对）→ 备好 `film60.blend` → 用成片设置试渲 5 张关键帧，报出耗时和磁盘估算 → 转到后台渲 1440 帧 → 合成 MP4。
 每一步都能重跑：断线、关机、崩溃之后再执行同一条命令，已经渲好的帧不会重来，没写完整的帧会重渲。换了采样或分辨率又指向同一个目录时，脚本会拒绝，免得两种画质混在一起。
 
@@ -86,6 +92,7 @@ AUDIO=/root/autodl-tmp/混音.wav bash /root/autodl-tmp/hk-neon-fpv/film60/rende
 - 分四大类：电闸合闸、低音下潜、风切呼啸、烟花闷响；另有车辆和环境两类打底。“主次”一栏标“主”的先做，“次”的是细节。
 - 电平以第 193 帧总闸合上那一下为 0 dB，其余是相对值，当起点用。
 - 烟花给了两个帧号：“命中帧”是画面炸开，“按声速传到的帧”是真实世界里声音走到镜头的时刻，晚 1 到 2.4 秒。想要爽就对画面，想要真就用后者；建议近的对画面，远的往后挪。
+- [render/sound.py](render/sound.py) 照这张表合成了一条完整的声音：60 秒、48 kHz 立体声，约 -15 LUFS，峰值 -1 dB，合闸声精确落在第 193 帧的第一个采样点。全部用算法生成，没有用录音素材；只有音效，没有配乐。
 - 帧号都是从场景数据算的（运镜速度、通电曲线、车和招牌的位置、烟花弹单）。改了场景就重跑一次 `sfx.py`。
 
 ## 重新搭场景（构建机）

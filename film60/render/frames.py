@@ -74,8 +74,9 @@ def main():
     if o.threads:
         R.threads_mode, R.threads = 'FIXED', o.threads
     jobs, tidy = [], ThreadPoolExecutor(1)  # 压文件放在后台，不耽误渲下一帧
+    # 常驻数据时只改采样数不会生效，一直用第一帧的；update_tag 让每一帧都读到自己的采样数
     for i, f in enumerate(todo):
-        t = time.time(); p, q = tmp / f'{k}_{f:04d}.png', out / f'{f:04d}.png'; R.filepath = str(p); C.samples = o.samples * boost(f); S.frame_set(f); bpy.ops.render.render(write_still=True); t = time.time() - t
+        t = time.time(); p, q = tmp / f'{k}_{f:04d}.png', out / f'{f:04d}.png'; R.filepath = str(p); C.samples = o.samples * boost(f); S.update_tag(); S.frame_set(f); bpy.ops.render.render(write_still=True); t = time.time() - t
         jobs.append((f, i, t, q, tidy.submit(settle, p, q, (W, H, o.bits))))
         while len(jobs) > 2 or jobs and i == len(todo) - 1:
             f_, i_, t_, q_, job = jobs.pop(0)
