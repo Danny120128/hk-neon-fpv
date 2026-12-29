@@ -21,7 +21,7 @@ slot2() { keep 2.log "$BPY" "$HERE/raw.py" 1153:1440,721:764,765:1063:3,1064:115
 trap 'kill $(jobs -p) 2>/dev/null; pkill -f "$HERE/raw.py" || true' EXIT
 show() { while kill -0 "$1" 2>/dev/null; do printf '\r%s  渲好 %4d/1241  去噪 %4d/1440  调色 %4d/1440 ' "$(date +%T)" "$(count raw '*.fz')" "$(count lin '*.lz')" "$(count png '[0-9]*.png')"; sleep 20; done; }
 count() { find "$W/$1" -name "$2" 2>/dev/null | wc -l; }
-mkdir -p "$W/exr" "$W/exr_clean"; slot1 & a=$!; slot2 & b=$!
+mkdir -p "$W/exr" "$W/exr_clean"; rm -f "$W"/exr*/.[0-9]*.exr; slot1 & a=$!; slot2 & b=$!  # 先清掉上次中断留下的半张
 keep pack.log "$PY" "$HERE/pack.py" "$W/exr" "$W/raw" 1241 & c=$!; keep pack.log "$PY" "$HERE/pack.py" "$W/exr_clean" "$W/clean" 333 & d=$!
 show $c; wait $a; wait $b; wait $c; wait $d
 # 后期等场景渲完再开始：两份场景占着 11 GB，再加降噪和调色，16 GB 的机器会爆内存

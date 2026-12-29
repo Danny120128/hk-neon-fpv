@@ -54,10 +54,12 @@ def main():
     movers(S); im = R.image_settings; im.media_type = 'MULTI_LAYER_IMAGE'; im.file_format = 'OPEN_EXR_MULTILAYER'; im.color_depth = '16'; im.exr_codec = 'ZIP'
     rays = lambda f: 4 if o.clean else 3 if 192 <= f <= 212 or f >= 1153 else 1  # 通电那一刻和烟花每帧都变，没法靠前后帧，多打几条
     for f in spans(o.frames):
-        p, q = tmp / f'.{f:04d}.exr', tmp / f'{f:04d}.exr'
-        if q.exists() or (done / f'{f:04d}.fz').exists():
+        p, q, z = tmp / f'.{f:04d}_{os.getpid()}.exr', tmp / f'{f:04d}.exr', done / f'{f:04d}.fz'
+        if q.exists() or z.exists():
             continue
-        t = time.time(); C.samples = rays(f); S.update_tag(); S.frame_set(f); R.filepath = str(p); bpy.ops.render.render(write_still=True); os.replace(p, q); print(f'帧 {f}  {time.time() - t:.1f} 秒', flush=True)
+        t = time.time(); C.samples = rays(f); S.update_tag(); S.frame_set(f); R.filepath = str(p); bpy.ops.render.render(write_still=True)
+        p.unlink() if q.exists() or z.exists() else os.replace(p, q)  # 两个进程碰头时可能同时渲同一帧：各写各的临时文件，先渲好的算数
+        print(f'帧 {f}  {time.time() - t:.1f} 秒', flush=True)
 
 
 if __name__ == '__main__':
