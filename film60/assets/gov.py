@@ -3,6 +3,9 @@
 
   python film60/assets/gov.py --sheet 11-SW-8B.zip --out film60/assets/gov/central_west.npz
   python film60/assets/gov.py --sheet 11-NW-24C.zip --out film60/assets/gov/west_kowloon.npz --min-height 45
+  python film60/assets/gov.py --sheet 11-SW-9C.zip --out film60/assets/gov/central_east.npz
+  python film60/assets/gov.py --sheet 11-SW-9D.zip --out film60/assets/gov/wan_chai.npz
+  python film60/assets/gov.py --sheet 11-SW-14A.zip --out film60/assets/gov/admiralty.npz
 --sheet 可以是图幅压缩包，也可以是解压后的文件夹（里面有 BUILDING/）。
 输出：name 栋名；box 每栋的 E0,N0,Z0,E1,N1,Z1（香港 1980 方格网，米）；v 顶点（厘米整数，相对 origin）；f 三角形；b 每个三角形属于第几栋。
 """

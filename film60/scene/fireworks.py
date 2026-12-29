@@ -26,13 +26,13 @@ def plan():
     tone = [(RED, GOLD), (GOLD, SILVER), (AQUA, SILVER), (VIOLET, PINK), (GREEN, SILVER), (PINK, GOLD), (BLUE, AQUA), (AMBER, RED), (SILVER, GOLD)]
     f, i = 1226.0, 0
     while f < 1328:
-        still = 1271 <= f < 1280; k = 'peony' if still else ('mum', 'peony', 'peony', 'ring', 'mum', 'palm', 'peony')[i % 7]; x = (-760, -330, -560, -110, -660, -440, -220)[i % 7]; z = (300, 212, 262, 186, 232, 322, 276)[(i * 3) % 7]; a, b = tone[(i * 4) % 9]; add(1270.0 if still else f, k, x, -640 + 60 * math.sin(i * 1.7), z, a, b, r.uniform(0.95, 1.3)); f += np.interp(f, [1226, 1262, 1300], [6.2, 4.6, 3.6]); i += 1
+        still = 1271 <= f < 1280; k = 'peony' if still else ('mum', 'peony', 'peony', 'ring', 'mum', 'palm', 'peony')[i % 7]; x = (-870, -425, -665, -200, -770, -545, -310)[i % 7]; z = (300, 212, 262, 186, 232, 322, 276)[(i * 3) % 7]; a, b = tone[(i * 4) % 9]; add(1270.0 if still else f, k, x, -640 + 60 * math.sin(i * 1.7), z + 12, a, b, r.uniform(1.2, 1.6)); f += np.interp(f, [1226, 1262, 1300], [6.2, 4.6, 3.6]); i += 1
     for i, f in enumerate(range(1230, 1334, 9)):  # 低空小弹，三艘船轮流打，相邻两枚不叠在一起
         add(f, 'small', BARGES[i * 2 % 3][0] + 150 * (i * 0.618 % 1 - 0.5), -730, r.uniform(95, 150), *tone[r.integers(9)], r.uniform(0.9, 1.2))
     for n, f in enumerate(range(1230, 1336, 15)):  # 三艘趸船齐发扇形彗星，逐发扫开
         for i, (x, y) in enumerate(BARGES):
             S_.append((f + 2 * i, 'fan', x, y, 2.0, *((GOLD, AMBER), (SILVER, AQUA), (GOLD, RED), (AQUA, BLUE))[n % 4], 1.0 if n % 2 else -1.0))
-    for q in ((1332, -610, 290, 1.3), (1337, -280, 300, 1.35), (1343, -440, 350, 1.6), (1349, -780, 255, 1.25), (1353, -120, 265, 1.25), (1358, -520, 265, 1.3), (1362, -340, 322, 1.45)):  # 收尾：金柳铺满
+    for q in ((1332, -715, 290, 1.45), (1337, -370, 300, 1.5), (1343, -545, 350, 1.75), (1349, -900, 255, 1.4), (1353, -205, 265, 1.4), (1358, -625, 265, 1.45), (1362, -430, 322, 1.6)):  # 收尾：金柳铺满
         add(q[0], 'willow', q[1], -640, q[2], GOLD, AMBER, q[3])
     return S_
 

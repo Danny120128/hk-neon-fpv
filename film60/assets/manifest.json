@@ -68,7 +68,7 @@
   {"id": "kmb_bus", "src": "sketchfab", "uid": "1e0d21d8fb1d426c80f65e11c11abdd7", "name": "Hong Kong KMB Bus Game Ready", "author": "softmind", "use": "九巴香槟金双层巴士，第三幕主角", "acts": [3], "hero": true, "mb": 33.4, "alt": ["bus_kmb_red"], "gap": "车型对，面数低；`cars.py` 已补圆轮、倒角、车厢、车灯和路线牌，正面和中景过关，贴着车身的特写还要再加细节"},
   {"id": "red_junk", "src": "sketchfab", "uid": "7350d87350ab41f2be0d0640d2030518", "name": "junk", "author": "NorbertNagy", "use": "三桅红帆船", "acts": [5], "hero": true, "mb": 6.6, "alt": ["junk_3mast"], "gap": "几乎没有差别，帆要染红"},
   {"id": "ifc2", "src": "sketchfab", "uid": "f50f43346aea4c71805d0010c47e753e", "name": "Two+ International+ Finance+ Centre", "author": "Void.com", "use": "国金二期", "acts": [4, 5], "hero": true, "mb": 1.1, "gov": "11-SW-8B", "gap": "几何已从图幅取出，在 `assets/gov/central_west.npz`"},
-  {"id": "hkcec", "src": "sketchfab", "uid": "1d5d29d4af604c9e990030e3c073e294", "name": "HKCEC CSDI Obj File", "author": "patrick.young", "use": "会展中心新翼", "acts": [5], "mb": 98.7, "gov": "11-SW-9D", "gap": "城市图里的会展只有真实平面轮廓和平屋顶，没有弧形屋面；第五幕在画面最左边看得见，要补准就下这张图幅"},
+  {"id": "hkcec", "src": "sketchfab", "uid": "1d5d29d4af604c9e990030e3c073e294", "name": "HKCEC CSDI Obj File", "author": "patrick.young", "use": "会展中心新翼", "acts": [5], "mb": 98.7, "gov": "11-SW-9D", "gap": "几何已从图幅取出，在 `assets/gov/wan_chai.npz`"},
   {"id": "hk_alley", "src": "sketchfab", "uid": "8192b1cd4a8144c88163c43a3a6abb3f", "name": "Hong Kong buildings Alley-2k+ followers:)", "author": "Pasha.", "use": "密集唐楼立面，窄巷两侧高层", "acts": [1, 2, 3], "hero": true, "mb": 5.8, "alt": ["tower_block"], "gap": "照片贴图，近看够清楚"},
   {"id": "hk_night_street", "src": "sketchfab", "uid": "b594e987104840418c1f3c126ed0d9eb", "name": "Hong Kong night street scene free-game ready", "author": "Pasha.", "use": "弥敦道式街景套件：铺面、栏杆、招牌架", "acts": [3], "hero": true, "mb": 52.0, "alt": ["tong_lau", "crates_asian"], "gap": "没有整条街的套件，用唐楼、住宅楼和街道道具自己拼"},
   {"id": "icc", "src": "sketchfab", "uid": "9a9f557749f2450598aee40c0dddb994", "name": "International+ Commerce+ Centre", "author": "Void.com", "use": "环球贸易广场", "acts": [5], "mb": 1.9, "gov": "11-NW-24C", "gap": "几何已从图幅取出，在 `assets/gov/west_kowloon.npz`"},
@@ -101,7 +101,10 @@
   "dataset": "https://data.gov.hk/en-data/dataset/hk-landsd-openmap-3d-visualisation-map-individualised-models",
   "tiles": [
    {"id": "11-SW-8B", "use": "国金一期、二期和商场，连同中环西面 166 栋楼", "geo": "gov/central_west.npz"},
-   {"id": "11-NW-24C", "use": "环球贸易广场和西九龙 23 栋高楼", "geo": "gov/west_kowloon.npz"}
+   {"id": "11-NW-24C", "use": "环球贸易广场和西九龙 23 栋高楼", "geo": "gov/west_kowloon.npz"},
+   {"id": "11-SW-9C", "use": "长江集团中心、终审法院，连同中环东面共 70 栋楼", "geo": "gov/central_east.npz"},
+   {"id": "11-SW-9D", "use": "会展中心、中环广场，连同湾仔北共 57 栋楼", "geo": "gov/wan_chai.npz"},
+   {"id": "11-SW-14A", "use": "金钟到半山 204 栋楼，第四幕的近景和背景", "geo": "gov/admiralty.npz"}
   ]
  }
 }

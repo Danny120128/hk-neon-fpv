@@ -67,7 +67,7 @@ def main():
                 measure(x, np.array([f]))
     bad = [f for f in range(1, 1441) if best[f] < NEED(f)]; inside = []
     for x in still:  # 头顶上还有同一栋楼，就是钻进去了
-        if x.name.split('.')[0] in ('城市', '近楼', '街区', '中环西', '西九龙', 'ifc1', 'ifc2', 'icc', 'hsbc', 'ckc', 'chater', 'georges', 'stanchart') or '中银' in str([m.name for m in x.data.materials if m]):
+        if x.name.split('.')[0] in ('城市', '近楼', '街区', '中环西', '西九龙', '真楼', 'court', 'plaza', 'hkcec', 'ifc1', 'ifc2', 'icc', 'hsbc', 'ckc', 'chater', 'georges', 'stanchart') or '中银' in str([m.name for m in x.data.materials if m]):
             on = windows(x); inv = x.matrix_world.inverted_safe()
             for f in range(396, 1441, 2):
                 if on[f] and x.ray_cast(inv @ Vector(P[f]), (inv.to_3x3() @ Vector((0, 0, 1))).normalized())[0]:
