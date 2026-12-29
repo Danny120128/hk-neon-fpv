@@ -226,7 +226,8 @@ def docs():
     for h, src in (('CC BY 4.0（作者发布在 Sketchfab，经 Objaverse 公开镜像下载）', 'objaverse'), ('CC BY 4.0（Sketchfab 原选模型，只在用上时署名）', 'sketchfab')):
         c += ['', f'## {h}', ''] + [f'- [{a["name"]}](https://sketchfab.com/3d-models/{a["uid"]})，作者 {a["author"]}' + (f'；{a["credit"]}' if 'credit' in a else '') for a in MAN['models'] if a['src'] == src]
     c += ['', '## 香港政府三维建筑', '', '建筑模型来自香港特别行政区政府地政总署，知识产权归政府所有。用到图幅 ' + '、'.join(f'`{x["id"]}`' for x in MAN['gov3d']['tiles']) + '，只取几何，去掉贴图，另配夜间立面。',
-          '', '## 招牌字体（SIL OFL 1.1）', '', '招牌灯管走线从 [Noto Sans TC](https://fonts.google.com/noto/specimen/Noto+Sans+TC)、[Noto Serif TC](https://fonts.google.com/noto/specimen/Noto+Serif+TC)、[LXGW WenKai TC](https://fonts.google.com/specimen/LXGW+WenKai+TC)、[Yuji Boku](https://fonts.google.com/specimen/Yuji+Boku)、[Huninn](https://fonts.google.com/specimen/Huninn) 的字形提取。']
+          '', '## 招牌字体（SIL OFL 1.1）', '', '招牌灯管走线从 [Noto Sans TC](https://fonts.google.com/noto/specimen/Noto+Sans+TC)、[Noto Serif TC](https://fonts.google.com/noto/specimen/Noto+Serif+TC)、[LXGW WenKai TC](https://fonts.google.com/specimen/LXGW+WenKai+TC)、[Yuji Boku](https://fonts.google.com/specimen/Yuji+Boku)、[Huninn](https://fonts.google.com/specimen/Huninn) 的字形提取。', '',
+          '## 车牌、路线牌、车身广告和铺头灯箱的字体', '', '用 [文泉驿正黑](http://wenq.org/)，GPLv2 加字体嵌入例外（另含 M+ FONTS License 的部分）。字体文件打包在 `film60.blend` 里，嵌入例外允许这样用。']
     for s, n, u in (('polyhaven', 'Poly Haven', 'https://polyhaven.com/a/'), ('ambientcg', 'ambientCG', 'https://ambientcg.com/a/')):
         c += ['', f'## CC0（{n}，无需署名）', '', '、'.join(f'[{a["id"]}]({u}{a["id"]})' for k in ('models', 'materials', 'hdris') for a in MAN[k] if a['src'] == s)]
     (HERE / 'CREDITS.md').write_text('\n'.join(c) + '\n', 'utf-8')
