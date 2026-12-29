@@ -25,6 +25,7 @@
 | 二 | 5 幕场景、通电动画、变速机位，出 5 张关键帧 | 已完成 |
 | 三 | 按反馈逐张改到定版 | 已完成，5 张关键帧全部批准 |
 | 四 | 打包贴图、AutoDL 一键渲染脚本、音效踩点表 | 已完成；4K 全片在 AutoDL 上渲 |
+| 成片 | 60 秒、1080p、带音效，用普通 CPU 渲（内部 720p，再放大） | 已完成，做法见“没有显卡：用普通 CPU 出一条成片” |
 
 ## 分工
 
@@ -85,6 +86,21 @@ python3 /root/autodl-tmp/hk-neon-fpv/film60/render/sound.py /root/autodl-tmp/混
 - **省钱**：命令前面加 `SHUTDOWN=1`，后台渲完或中途出错都会自动关机：`SHUTDOWN=1 bash /root/autodl-tmp/hk-neon-fpv/film60/render/render_autodl.sh`。用 `stop` 停下的不会关机。
 - 全部开关写在 `render/render_autodl.sh` 开头。
 
+## 没有显卡：用普通 CPU 出一条成片
+
+```bash
+bash film60/env/install.sh bpy          # 只需一次
+bash film60/render/cpu/run.sh           # 要先有 film60/out/film60.blend
+```
+
+4 核 16 GB 的机器约 5 到 6 小时，断了重跑同一条命令会接着做，成片在 `film60/out/cpu/film60.mp4`，已经带声音。
+
+- 画面按 1280×720 渲，每个像素只打 1 到 3 条光线（4K 版是 128 到 256 条），噪点靠前后几帧对齐累积、OIDN 降噪和再一次跨帧平均压下去；合成时放大到 1080p。
+- 高楼那一段（第 748–1080 帧）雾很厚，直接降噪会把灯窗糊掉，所以分两层渲：没有噪点的自发光和几何一层，雾、反射、照明一层，最后合在一起。
+- 景深、快门拖影和雨丝在后期补，辉光、AgX 和逐帧曝光用工程里原来的合成器。
+- 几处采样少才有的毛病在后期单独修：湿斑马线上的杂点、巴士车窗里的碎块、中银大厦灯管边上的毛刺。
+- 和 4K 版比：细节少，远处小字和湿地倒影偏软，快速经过的物体边缘偶尔有一点残影。用来看节奏、运镜和配声音够了，正式发布建议用 4K 版。
+
 ## 音效踩点表
 
 [render/sfx.csv](render/sfx.csv)，143 条，可以直接用 Excel 或 Numbers 打开。每条有开始、命中、结束三个帧号和对应的时间码（分:秒:帧，24 fps，第 1 帧是 00:00:00），另有电平、左右声像、画面依据和声音建议。
@@ -134,7 +150,8 @@ film60/
               alley 窄巷与通电 · street 旧街与车流 · cars 车辆 · facade 旧楼立面 · rooms 亮灯的窗 · neon、signs 招牌
               city 中环、维港、低云 · fireworks 烟花与电火花 · weather 雨 · world 世界坐标与地标位置 · kit 共用零件
   render/     render_autodl.sh AutoDL 一键出 4K 全片 · frames.py 逐帧渲染、可续 · progress.py 进度与估时 · film60.sha256 工程校验值
-              stills.py 出 5 张关键帧 · sfx.py 从场景数据算踩点 · sfx.csv 音效踩点表
+              stills.py 出 5 张关键帧 · sfx.py 从场景数据算踩点 · sfx.csv 音效踩点表 · sound.py 照踩点表合成声音
+              cpu/ 没有显卡时出成片：run.sh 一键 · raw.py 低采样渲染 · den.py 累积与降噪 · fin.py 雨丝与调色 · encode.sh 合成 MP4
 ```
 
 `.blend` 由 `scene/build.py` 从脚本和素材生成，不手工改。
