@@ -1,0 +1,40 @@
+{
+  "name": "hk-neon-fpv",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "赛博雨夜霓虹·香港 — 15s procedural FPV film (Remotion + Three.js + GLSL)",
+  "scripts": {
+    "studio": "remotion studio",
+    "preview-frames": "node scripts/render.mjs preview",
+    "render:draft": "node scripts/render.mjs draft",
+    "render:final": "node scripts/render.mjs final",
+    "verify": "node scripts/verify.mjs",
+    "gpu-probe": "node scripts/render.mjs probe",
+    "check:path": "tsx scripts/check-path.ts",
+    "check:sync": "tsx scripts/check-sync.ts",
+    "check:scale": "node scripts/check-scale.mjs",
+    "typecheck": "tsc --noEmit",
+    "audio": "node scripts/prepare-audio.mjs",
+    "beats": "node scripts/analyze-beats.mjs",
+    "rain": "node scripts/make-rain.mjs",
+    "glyphs": "node scripts/build-glyphs.mjs"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.551",
+    "@remotion/cli": "4.0.551",
+    "@remotion/renderer": "4.0.551",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.551",
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/three": "0.188.0",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2"
+  }
+}
